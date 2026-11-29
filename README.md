@@ -37,7 +37,7 @@ node tools/build.js          # src/ -> index.html
 
 ## Inspector Music (Probe-App)
 
-`inspector/app.html` ist eine Variante für die Lernplattform probe/PathFinder: **eine** HTML-Datei ohne Nachladen (Notensatz, Flügel-Samples, Schrift und das Präludium C-Dur BWV 846 sind eingebettet, ca. 10 MB). Sie spricht das probe-Protokoll (Stand, Ereignisse, Vorlagen und Prüfungen) und wird vollständig über Lernpfade gesteuert:
+`inspector/app.html` ist eine Variante für die Lernplattform probe/PathFinder: **eine** HTML-Datei ohne Nachladen (Notensatz, Flügel-Samples, Schrift und das Präludium C-Dur BWV 846 sind eingebettet, ca. 6 MB; das WebAssembly von Verovio steckt gzip-komprimiert in der Datei und wird beim Start mit DecompressionStream entpackt – iPadOS 16.4 oder neuer). Sie spricht das probe-Protokoll (Stand, Ereignisse, Vorlagen und Prüfungen) und wird vollständig über Lernpfade gesteuert:
 
 - Ansichten Stück, Quintenzirkel, Notenlesen, Harmonien bestimmen und – nur hier – **Intervalle** (hören, lesen, bauen)
 - Übe-Abschnitte werden zu **Beschriftungen** (vom Lernpfad gesetzt oder von Schülern angelegt)

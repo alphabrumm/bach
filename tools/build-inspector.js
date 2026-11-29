@@ -16,9 +16,23 @@ function offlineVerovio(js) {
     .replace(/globalThis\.window\?\.prompt\)\{result=window\.prompt\("Input: "\)/g, 'false){result=null')
     // nur im eingebetteten WebAssembly als Zeichenkette (Option „linked“ für Schriften, hier ungenutzt): gleich lang ersetzen
     .replace(/https:\/\/www\.verovio\.org\/javascript\/%s\/data\/%s\.css/g, 'about://www.verovio.org/javascript/%s/data/%s.css');
+  // WebAssembly komprimiert einbetten: Base64 eines gzip-Stroms, beim Start mit DecompressionStream entpackt (kein eval, kein Netz)
+  const A = "function findWasmBinary(){return binaryDecode('", B = "')}function getBinarySync(file){return file}async function getWasmBinary(binaryFile){return getBinarySync(binaryFile)}";
+  const i = js.indexOf(A), j = js.indexOf(B);
+  if (i < 0 || j < 0) throw new Error('Verovio: Einbettung des WebAssembly-Moduls nicht gefunden');
+  const lit = js.slice(i + A.length - 1, j + 1);                       // das Zeichenketten-Literal samt Anführungszeichen
+  const bin = new Function('return ' + lit)();                        // nur hier beim Bauen (Node), nicht in der App
+  const bytes = Buffer.alloc(bin.length); for (let k = 0; k < bin.length; k++) { const c = bin.charCodeAt(k); bytes[k] = ~c >> 8 & c; }
+  if (bytes.slice(0, 4).toString('latin1') !== '\0asm') throw new Error('Verovio: WebAssembly-Daten unerwartet');
+  VRV_GZ = require('zlib').gzipSync(bytes, { level: 9 }).toString('base64');
+  console.log('  WebAssembly', (bytes.length / 1048576).toFixed(1), 'MB → gzip+Base64', (VRV_GZ.length / 1048576).toFixed(1), 'MB');
+  js = js.slice(0, i) + "function findWasmBinary(){return 'eingebettet'}function getBinarySync(file){return file}async function getWasmBinary(binaryFile){" +
+    "const b=atob(document.getElementById('vrv-wasm').textContent.trim()),u=new Uint8Array(b.length);for(let k=0;k<b.length;k++)u[k]=b.charCodeAt(k);" +
+    "const s=new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'));return new Uint8Array(await new Response(s).arrayBuffer())}" + js.slice(j + B.length);
   ['fetch(', 'XMLHttpRequest', 'prompt('].forEach(w => { if (js.includes(w)) console.log('  Verovio enthält noch', JSON.stringify(w)); });
   return js;
 }
+let VRV_GZ = '';
 const safeScript = s => s.replace(/<\/script/gi, '<\\/script');
 
 // Daten: Präludium C-Dur, Werkinfo, Flügel-Samples
@@ -50,7 +64,7 @@ const steck = require('./inspector-steckbrief.js')(demo);
 const steckJSON = JSON.stringify(steck, null, 1).replace(/<\//g, '<\\/');
 const scripts =
   '<script type="application/json" id="probe-app">\n' + steckJSON + '\n</script>\n' +
-  '<script>\n' + safeScript(offlineVerovio(R('lib/verovio-toolkit-wasm.js'))) + '\n</script>\n' +
+  (() => { const v = safeScript(offlineVerovio(R('lib/verovio-toolkit-wasm.js'))); return '<script type="application/octet-stream" id="vrv-wasm">' + VRV_GZ + '</script>\n<script>\n' + v + '\n</script>\n'; })() +
   '<script>\nwindow.IM_DATA = ' + JSON.stringify(data) + ';\n</script>\n' +
   '<script>\n(function () {\n' + safeScript(R('tools/lily.js')) + '\n})();\n' + safeScript(R('src/musicxml.js')) + '\n</script>\n' +
   '<script>\n' + safeScript(analysis) + '\n</script>\n<script>\n' + safeScript(app) + '\n</script>';
