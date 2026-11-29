@@ -127,7 +127,12 @@ async function snapFromVorlage(v) {
   if (E.harmonik != null) S0.harm = !!E.harmonik;
   if (E.farben) S0.col = { stimmen: 'voices', haende: 'hands', 'hände': 'hands', aus: 'none' }[E.farben] || 'voices';
   if (E.beschriften === false) S0.canLabel = false;
-  if (E.erklaerung === false) S0.explain = false;
+  if (E.erklaerung === false || /gesperrt|aus/i.test(String(E.erklaerung))) S0.explain = false;
+  if (/gesperrt|aus/i.test(String(E.erklaerung))) S0.explainLock = true;   // Schüler können die Erklärung nicht aufklappen
+  if (E.warum != null) S0.why = !!E.warum;
+  if (+E.fragen > 0) S0.fragen = Math.min(200, Math.round(+E.fragen));
+  if (exam && E.harmonik == null) S0.harm = false;   // Prüfung: Harmonien sind Lösungen – nur zeigen, wenn die Vorlage es will
+  if (exam && E.erklaerung == null) { S0.explain = false; S0.explainLock = true; }
   if (E.optionen != null) S0.optionen = E.optionen === false ? 'aus' : E.optionen === true ? 'offen' : ({ aus: 'aus', offen: 'offen', eingeklappt: 'eingeklappt', zu: 'eingeklappt' }[String(E.optionen).toLowerCase()] || 'eingeklappt');
   const Q = V.quintenzirkel || {};
   if (Q.reiter) S0.cqTab = /jazz/i.test(Q.reiter) ? 'jazz' : 'klassik';
@@ -143,6 +148,7 @@ async function snapFromVorlage(v) {
     if (N.umfang) c.range = /hilf/i.test(N.umfang) ? 'ledger' : 'staff';
     if (N.vorzeichen) c.acc = { keine: 'keine', tonarten: 'tonart', frei: 'frei' }[N.vorzeichen] || c.acc;
     if (N.modus) c.mode = /sprint/i.test(N.modus) ? 'sprint' : 'ueben';
+    if (exam) c.mode = 'ueben';   // Prüfung: kein Sprint mit Ergebnisanzeige
     if (N.oktave != null) c.oct = !!N.oktave;
     if (N.tastennamen != null) c.names = !!N.tastennamen;
     snap.store['bach.read'] = JSON.stringify({ cfg: c }); }
@@ -218,11 +224,44 @@ function erfuellt(c, snap) {
   return false;
 }
 function pruefe() {
-  const snap = IMX.snap; if (!task || !snap || snap.geloest || readonly) return;
+  const snap = IMX.snap; if (!task || !snap || snap.geloest || readonly || exam) return;
   const c = parsePruefung(task.pruefung); if (!c) return;
   let ok = false; try { ok = erfuellt(c, snap); } catch (e) { ok = false; }
   if (ok) { snap.geloest = true; speichern(); geloest(); toast('Aufgabe erfüllt ✓', 2600); }
 }
+
+// Begrenzte Zahl an Fragen (einstellungen.fragen)
+IMX.fertig = () => { const n = +S.fragen; return n > 0 && !!IMX.snap && (IMX.snap.antworten || 0) >= n; };
+IMX.fertigText = () => `<b>Fertig!</b> Du hast alle ${S.fragen} Fragen beantwortet.${exam ? ' Deine Antworten sind gespeichert.' : ''}`;
+
+// ---------- Prüfungsmodus: Auswertung bei der Lehrkraft (ändert nichts) ----------
+// Teilpunkte: „ereignis“ zählt anteilig (3 von 5 = 0.6), „alle“ mittelt, „eine“ nimmt das Beste
+function teil(c, snap) {
+  if (!c) return 0;
+  if (typeof c === 'string') return (snap.zaehler[c] || 0) >= 1 ? 1 : 0;
+  if (Array.isArray(c)) return c.length ? c.reduce((s, x) => s + teil(x, snap), 0) / c.length : 0;
+  if (c.alle) return teil([].concat(c.alle), snap);
+  if (c.eine) return Math.max(0, ...[].concat(c.eine).map(x => teil(x, snap)));
+  if (c.ereignis) return Math.min(1, (snap.zaehler[c.ereignis] || 0) / (+c.anzahl || 1));
+  return erfuellt(c, snap) ? 1 : 0;
+}
+IM.bewerte = t => {
+  if (!t || !state || !validState(state)) return { ok: false, score: 0, note: 'Kein gültiger Stand.' };
+  const snap = state.aufgaben[t.id];
+  if (!validSnap(snap)) return { ok: false, score: 0, note: 'Nicht bearbeitet.' };
+  const c = parsePruefung(t.pruefung); if (!c) return { ok: false, score: 0, note: 'Keine Prüfung angegeben.' };
+  const s2 = Object.assign({ zaehler: {}, ui: {}, gehoert: [] }, snap);
+  let score = 0; try { score = teil(c, s2); } catch (e) { score = 0; }
+  score = Math.round(score * 100) / 100;
+  const z = s2.zaehler, n = s2.antworten || 0, rich = (z['note-richtig'] || 0) + (z['harmonie-richtig'] || 0) + (z['intervall-richtig'] || 0);
+  const teile = [];
+  if (n) teile.push(`${rich} von ${n} Antworten richtig`);
+  let secs = []; try { secs = s2.stueck ? JSON.parse(s2.store['bach.sections.' + s2.stueck] || '[]').filter(x => x.src === 'eigen') : []; } catch (e) {}
+  const P = s2.stueck && pieceObj(s2.stueck);
+  if (secs.length) teile.push('Beschriftungen: ' + secs.map(x => `„${x.name}“ T. ${printedM(P, x.a)}–${printedM(P, x.b)}`).join(', '));
+  if (s2.gehoert.length) teile.push('angehört: ' + s2.gehoert.map(r => r[0] === r[1] ? 'T. ' + r[0] : `T. ${r[0]}–${r[1]}`).join(', '));
+  return { ok: score >= 1, score, note: (score >= 1 ? 'Erfüllt. ' : score > 0 ? 'Teilweise erfüllt. ' : 'Nicht erfüllt. ') + teile.join(' · ') };
+};
 
 // ---------- Stand schreiben ----------
 function attachSnap() {
@@ -255,7 +294,7 @@ IMX.changed = () => { if (readonly || imQuiet) return; imDirty = true; imSchedul
 function emit(name) {
   if (readonly || imQuiet || !IMX.snap || !state) return;
   const z = IMX.snap.zaehler = IMX.snap.zaehler || {}; z[name] = (z[name] || 0) + 1;
-  imDirty = true; ereignis(name); imSchedule();
+  imDirty = true; if (!exam) ereignis(name); imSchedule();
 }
 
 // ---------- Andockpunkte der App ----------
@@ -279,6 +318,7 @@ HOOK.played = (from, end) => {
 HOOK.answer = (kind, ok) => {
   if (readonly || imQuiet || !state) return;
   state.stat = state.stat || { ok: 0, bad: 0 }; state.stat[ok ? 'ok' : 'bad']++;
+  if (IMX.snap) IMX.snap.antworten = (IMX.snap.antworten || 0) + 1;
   if (ok) emit({ note: 'note-richtig', harm: 'harmonie-richtig', iv: 'intervall-richtig' }[kind]);
   imStreak[kind] = ok ? imStreak[kind] + 1 : 0;
   if (ok && imStreak[kind] % 10 === 0) emit('serie-zehn');
@@ -352,6 +392,8 @@ async function runShow() {
 IM.zeigeStand = () => { if (!imReady) return; imChain = imChain.then(runShow); return imChain; };
 IM.ladeVorlage = () => IM.zeigeStand();
 IM.zusammenfassung = () => {
+  if (exam) { const n = state && state.aufgaben ? Object.values(state.aufgaben).reduce((x, v) => x + ((v && v.antworten) || 0), 0) : 0;
+    return { pct: 0, text: n ? `${n} Antworten gegeben` : 'In Bearbeitung' }; }   // Prüfung: keine Rückmeldung richtig/falsch
   const st = (state && state.stat) || { ok: 0, bad: 0 }, all = (st.ok || 0) + (st.bad || 0);
   const solved = state && state.aufgaben ? Object.values(state.aufgaben).filter(s => s && s.geloest).length : 0;
   return { pct: all ? Math.round(100 * st.ok / all) : 0,

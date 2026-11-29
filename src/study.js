@@ -80,6 +80,7 @@ async function rdRender() {
   tk.loadData(mei); box.innerHTML = tk.renderToSVG(1);
 }
 function rdNext() {
+  if (PROBE && IMX.fertig()) { rdTask = null; rdKb.clear('down', 'ok', 'bad', 'hint', 'lab'); $('#rdStaff').innerHTML = ''; $('#rdMsg').innerHTML = IMX.fertigText(); return; }
   rdTask = rdGenerate(); rdSel.clear(); rdPressed = []; rdLock = false;
   rdKb.clear('down', 'ok', 'bad', 'hint', 'lab');
   $('#rdMsg').innerHTML = { ton: 'Welcher Ton ist das? Tippe die Taste.', intervall: 'Tippe beide Töne.', dreiklang: 'Tippe alle drei Töne des Akkords.' }[RD.cfg.what] +
@@ -103,6 +104,7 @@ function rdPress(m) {
   if (rdRun) { rdRun[ok ? 'ok' : 'bad']++; if (ok) { rdRun.streak++; rdRun.best = Math.max(rdRun.best, rdRun.streak); rdRun.times.push(dt); } else rdRun.streak = 0; }
   saveStore('bach.read', RD);
   rdLock = true; hook('answer', 'note', ok);
+  if (EXAM()) { rdKb.clear('down'); $('#rdMsg').innerHTML = 'Antwort gespeichert.'; rdStats(); setTimeout(() => { if (rdRun && rdRun.over) return; rdNext(); }, 500); return; }
   const names = rdTask.notes.map(rdName).join(' – ');
   // Tasten einfärben: gedrückte richtig grün / falsch rot, nicht gefundene als Hinweis
   rdKb.clear('down');
@@ -141,6 +143,7 @@ function triadName(ns) {
   return '';
 }
 function rdStats() {
+  if (EXAM()) { $('#rdStats').innerHTML = ''; return; }
   const c = RD.cfg, run = rdRun, best = RD.best[rdCfgKey()];
   let h = '';
   if (run) {
@@ -233,6 +236,7 @@ function hbCandidates(P, M, H, level) {
   return out;
 }
 async function hbNext() {
+  if (PROBE && IMX.fertig()) { hbTask = null; $('#hbExcerpt').innerHTML = ''; $('#hbOpts').innerHTML = ''; $('#hbAfter').innerHTML = ''; $('#hbMsg').innerHTML = IMX.fertigText(); return; }
   if (hbBusy) return; hbBusy = true;
   $('#hbMsg').innerHTML = 'Suche eine passende Stelle …'; $('#hbOpts').innerHTML = ''; $('#hbAfter').innerHTML = '';
   try {
@@ -306,6 +310,8 @@ function hbAnswer(btn) {
   if (!ok) btn.classList.add('bad');
   const cat = correct.replace(/[0-9°øv]+$/, '').replace(/\/.*/, '/x') || correct;
   HB.cat[cat] = HB.cat[cat] || { ok: 0, bad: 0 }; HB.cat[cat][ok ? 'ok' : 'bad']++; HB.total[ok ? 'ok' : 'bad']++; saveStore('bach.hb', HB); hook('answer', 'harm', ok);
+  if (EXAM()) { $$('#hbOpts button').forEach(b => b.classList.remove('ok', 'bad')); btn.classList.add('chosen');
+    $('#hbAfter').innerHTML = `<div style="margin:4px 0 8px">Antwort gespeichert.</div><div class="plays"><button data-hb="next" class="primary">Weiter</button></div>`; hbStats(); return; }
   // Erklärung: die Texte aus der Notenansicht, mit den Daten dieses Stücks
   const sv = [model, harmony, piece]; let txt = '';
   try { setupPiece(t.P); model = t.M; harmony = t.H; piece = t.P; txt = explainChord(t.bt); } catch (e) { txt = ''; } finally { [model, harmony, piece] = sv; }
@@ -328,6 +334,7 @@ function hbPlay(what) {
   });
 }
 function hbStats() {
+  if (EXAM()) { $('#hbStats').innerHTML = ''; return; }
   const tot = HB.total, all = tot.ok + tot.bad;
   const weak = Object.entries(HB.cat).filter(([, s]) => s.ok + s.bad >= 3).map(([k, s]) => ({ k, r: s.ok / (s.ok + s.bad), n: s.ok + s.bad })).sort((a, b) => a.r - b.r).slice(0, 5);
   $('#hbStats').innerHTML = all ? `<div class="stat"><b>${tot.ok}</b><span>richtig</span></div><div class="stat"><b>${tot.bad}</b><span>Fehler</span></div><div class="stat"><b>${Math.round(100 * tot.ok / all)} %</b><span>Trefferquote</span></div>` +

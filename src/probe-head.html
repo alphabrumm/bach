@@ -1,16 +1,18 @@
 <script>
-let state = null, readonly = false, loaded = false, task = null;
+let state = null, readonly = false, loaded = false, task = null, exam = false;
 const send = m => parent.postMessage(Object.assign({ type: 'probe-app' }, m), '*');
 const hi = setInterval(() => { if (!loaded) send({ action: 'ready', v: 2 }); else clearInterval(hi); }, 1000); send({ action: 'ready', v: 2 });
 addEventListener('message', e => {
   const m = e.data; if (!m || m.type !== 'probe-app') return;
-  if (m.action === 'load') { loaded = true; readonly = !!m.readonly; state = m.state || neuerStand(); zeigeStand(); }
+  if (m.action === 'load') { loaded = true; readonly = !!m.readonly; exam = !!m.exam; state = m.state || neuerStand(); zeigeStand(); }
   if (m.action === 'flush') send({ action: 'state', state, summary: zusammenfassung(), req: m.req });
   if (m.action === 'task') { task = m.task; ladeVorlage(task); }                  // nur wenn die App Vorlagen kann (siehe 4.)
+  if (m.action === 'check') { const r = bewerte(m.task); send({ action: 'checked', req: m.req, ok: r.ok, score: r.score, note: r.note }); } // Prüfungsmodus (12.)
 });
 function speichern() { if (!readonly) send({ action: 'state', state, summary: zusammenfassung() }); }   // nach JEDER Änderung aufrufen
 function ereignis(name) { if (!readonly) send({ action: 'event', name }); }       // Namen genau wie im Steckbrief
-function geloest() { if (!readonly && task) send({ action: 'solved', task: task.id }); } // die Prüfung der geöffneten Aufgabe ist erfüllt
+function geloest() { if (!readonly && !exam && task) send({ action: 'solved', task: task.id }); } // die Prüfung der geöffneten Aufgabe ist erfüllt
+function bewerte(t) { try { return window.IM ? window.IM.bewerte(t) : { ok: false, score: 0, note: 'App noch nicht bereit' }; } catch (e) { return { ok: false, score: 0, note: 'Auswertung nicht möglich' }; } }   // ändert nichts (src/probe.js)
 function neuerStand() { return { v: 1, frei: null, aufgaben: {}, stuecke: {}, aktiv: null, stat: { ok: 0, bad: 0 } }; }
 function zeigeStand() { if (window.IM) window.IM.zeigeStand(); }   // die App baut die ganze Ansicht aus state auf (src/probe.js)
 function zusammenfassung() { return window.IM ? window.IM.zusammenfassung() : { pct: 0, text: '' }; }

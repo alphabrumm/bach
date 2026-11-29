@@ -58,6 +58,7 @@ function ivPlay(t = ivTask) {
 }
 const ivDirText = d => ({ auf: 'aufwärts', ab: 'abwärts', zusammen: 'zusammenklingend' }[d]);
 function ivNext() {
+  if (PROBE && IMX.fertig()) { ivTask = null; $('#ivOpts').innerHTML = ''; $('#ivAfter').innerHTML = ''; $('#ivKb').style.display = 'none'; $('#ivStaff').innerHTML = ''; $('#ivMsg').innerHTML = IMX.fertigText(); return; }
   ivTask = ivGenerate(); if (!ivTask) return;
   const t = ivTask, m = t.modus;
   $('#ivAfter').innerHTML = '';
@@ -84,6 +85,7 @@ function ivResult(ok, given) {
   const st = IV.stat[t.code] = IV.stat[t.code] || { ok: 0, bad: 0 }; st[ok ? 'ok' : 'bad']++; IV.total[ok ? 'ok' : 'bad']++;
   ivStreak = ok ? ivStreak + 1 : 0;
   saveStore('im.iv', IV); hook('answer', 'iv', ok);
+  if (EXAM()) { $('#ivAfter').innerHTML = `<div style="margin:4px 0 8px">Antwort gespeichert.</div><div class="plays"><button data-iv="next" class="primary">Weiter</button></div>`; ivStats(); return; }
   const names = `${ivNoteName(t.first)} – ${ivNoteName(t.second)}`;
   $('#ivAfter').innerHTML = `<div class="${ok ? 'okc' : 'badc'}" style="font-size:19px">${ok ? 'Richtig!' : 'Nicht ganz – gesucht war: ' + IVS[t.code].n}</div>` +
     `<div style="margin:4px 0 8px">${names} · ${IVS[t.code].n}${given && !ok ? ` <span class="small">(deine Antwort: ${given})</span>` : ''}</div>` +
@@ -95,8 +97,8 @@ function ivResult(ok, given) {
 function ivAnswer(btn) {
   const t = ivTask; if (!t || t.done) return;
   const ok = btn.dataset.k === t.code;
-  $$('#ivOpts button').forEach(b => { b.disabled = true; if (b.dataset.k === t.code) b.classList.add('ok'); });
-  if (!ok) btn.classList.add('bad');
+  $$('#ivOpts button').forEach(b => { b.disabled = true; if (!EXAM() && b.dataset.k === t.code) b.classList.add('ok'); });
+  if (EXAM()) btn.classList.add('chosen'); else if (!ok) btn.classList.add('bad');
   ivResult(ok, IVS[btn.dataset.k].n);
 }
 function ivPress(m) {
@@ -104,12 +106,13 @@ function ivPress(m) {
   audio.ensure(); audio.note(m, audio.now() + 0.01, 0.6, 0.55, 1);
   if (m === t.first.midi) return;
   const ok = m === t.second.midi;
-  ivKb.set(m, ok ? 'ok' : 'bad'); if (!ok) ivKb.set(t.second.midi, 'hint');
-  ivKb.label(t.second.midi, germanStepName(t.second.step, t.second.alt));
+  if (EXAM()) ivKb.set(m, 'down');
+  else { ivKb.set(m, ok ? 'ok' : 'bad'); if (!ok) ivKb.set(t.second.midi, 'hint'); ivKb.label(t.second.midi, germanStepName(t.second.step, t.second.alt)); }
   let given = ''; if (!ok) { const d = Math.abs(m - t.first.midi); const k = IV_ORDER.find(x => IVS[x].h === d); given = k ? IVS[k].n : d + ' Halbtöne'; }
   ivResult(ok, given);
 }
 function ivStats() {
+  if (EXAM()) { $('#ivStats').innerHTML = ''; return; }
   const tot = IV.total, all = tot.ok + tot.bad;
   const weak = Object.entries(IV.stat).filter(([, s]) => s.ok + s.bad >= 3).map(([k, s]) => ({ k, r: s.ok / (s.ok + s.bad) })).sort((a, b) => a.r - b.r).slice(0, 4);
   $('#ivStats').innerHTML = all ? `<div class="stat"><b>${tot.ok}</b><span>richtig</span></div><div class="stat"><b>${tot.bad}</b><span>Fehler</span></div><div class="stat"><b>${ivStreak}</b><span>Serie</span></div>` +

@@ -37,3 +37,6 @@ body.ro .imReset{display:none}
   #scoreView .topbar{flex-wrap:wrap;height:auto!important;row-gap:2px}
 }
 .studypage:has(> .studycfg[style*="none"]){justify-content:center}
+
+:root{color-scheme:light}   /* eigene Hintergründe überall – die App bleibt auch im dunklen Modus des iPads hell */
+.answers button.chosen,.ivans button.chosen{background:#3d342a;color:#f5eddb;border-color:#3d342a}

@@ -24,6 +24,8 @@ const VEROVIO_SRC = ['lib/verovio-toolkit-wasm.js', 'https://www.verovio.org/jav
 /*</web>*/
 // Andockpunkte für Inspector Music (in der Web-App ohne Wirkung)
 const HOOK = {};
+// Prüfungsmodus (nur Inspector Music): keine Rückmeldung richtig/falsch
+const EXAM = () => PROBE && typeof exam !== 'undefined' && !!exam;
 const hook = (n, ...a) => { try { if (HOOK[n]) HOOK[n](...a); } catch (e) { console.warn('hook', n, e); } };
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
@@ -1087,7 +1089,8 @@ function clearChordMarks() {
   chordTimers.forEach(clearTimeout); chordTimers = [];
   $$('#score g.chordnote').forEach(el => el.classList.remove('chordnote', 'on'));
 }
-function toggleBeatExplain(i, silent) { hook('explain', i, silent); // erneutes Tippen spielt den Akkord noch einmal; schließen über ×
+function toggleBeatExplain(i, silent) { if (PROBE && S.explainLock) return;   // Lernpfad: Erklärungen gesperrt
+  hook('explain', i, silent); // erneutes Tippen spielt den Akkord noch einmal; schließen über ×
   const box = $('#beatExp'); if (!box) return;
   $$('#infoBody [data-act^="beat"]').forEach(b => b.classList.toggle('act', +b.dataset.act.slice(4) === i));
   openBeat = i;
@@ -1140,7 +1143,7 @@ function collapseExplain() {
   const box = $('#beatExp'); if (box) { box.classList.remove('show'); box.innerHTML = ''; }
   $$('#infoBody [data-act^="beat"]').forEach(b => b.classList.remove('act'));
 }
-function syncExp() { const b = $('#expTog'); b.classList.toggle('on', !!S.explain); b.style.display = infoMode === 'range' ? '' : 'none'; $('#hearTog .sep').style.display = b.style.display; }
+function syncExp() { const b = $('#expTog'); b.classList.toggle('on', !!S.explain); b.style.display = infoMode === 'range' && !(PROBE && (S.explainLock || S.harm === false)) ? '' : 'none'; $('#hearTog .sep').style.display = b.style.display; }
 $('#expTog').onclick = e => { e.stopPropagation(); S.explain = !S.explain; save(); syncExp(); if (S.explain) followBeat(); else collapseExplain(); };
 function showRangeInfo() {
   openBeat = null;
@@ -1153,14 +1156,16 @@ function showRangeInfo() {
   let h = `<div class="lbl">${sec ? (PROBE ? 'Beschriftung · ' : 'Übe-Abschnitt · ') + span : single ? `Takt ${mLabel(a)} von ${mLabel(model.measures)}` : `${span} · ${b - a + 1} Takte markiert`}</div>`;
   h += sec ? `<div class="sechead"><h4>${keys}</h4><input class="secname" id="secName" value="${sec.name.replace(/"/g, '&quot;')}" maxlength="60" enterkeyhint="done" title="${PROBE ? 'Name der Beschriftung' : 'Name des Übe-Abschnitts'}"${secLocked(sec) ? ' readonly' : ''}></div>` + sectionHTML(sec) : `<h4>${keys}</h4>`;
   const bi = x => harmony.beats.indexOf(x);
-  h += `<div class="beatexp" id="beatExp"></div>`;
+  const noHarm = PROBE && S.harm === false;   // Inspector Music: Lernpfad hat die Harmonien ausgeblendet
+  if (noHarm) h = h.replace(`<h4>${keys}</h4>`, '<h4></h4>');
+  if (!noHarm) h += `<div class="beatexp" id="beatExp"></div>`;
   // Aktueller Takt groß, die übrigen markierten Takte links/rechts klein
   const cur = analysisMeasure();
   const big = m => { const mb = bs.filter(x => x.measure === m);
     return `<div class="main">${single ? '' : `<div class="mlbl">Takt ${mLabel(m)}</div>`}<div class="beats" style="grid-template-columns:repeat(${Math.min(4, harmony.perMeasure)},1fr)">${mb.map((x, i) => `<button class="beat${(x.chord && x.chord.own) || x.keyOwn ? ' own' : ''}" data-act="beat${bi(x)}"><i>${i + 1}</i><b>${x.chord ? lab(x.chord) : '–'}</b>${x.chord ? x.chord.name : ''}</button>`).join('')}</div></div>`; };
   const mini = m => `<div class="mini"><i>T. ${mLabel(m)}</i>${bs.filter(x => x.measure === m).map(x => `<button class="rn${(x.chord && x.chord.own) || x.keyOwn ? ' own' : ''}" data-act="beat${bi(x)}">${x.chord ? lab(x.chord) : '–'}</button>`).join('')}</div>`;
   const before = [], after = []; for (let m = a; m <= b; m++) { if (m < cur) before.push(m); if (m > cur) after.push(m); }
-  h += `<div class="harmstrip">${before.length ? `<div class="side l">${before.map(mini).join('')}</div>` : ''}${big(cur)}${after.length ? `<div class="side r">${after.map(mini).join('')}</div>` : ''}</div>`;
+  if (!noHarm) h += `<div class="harmstrip">${before.length ? `<div class="side l">${before.map(mini).join('')}</div>` : ''}${big(cur)}${after.length ? `<div class="side r">${after.map(mini).join('')}</div>` : ''}</div>`;
   shownCur = cur;
   if (single && pulsing) h += `<div class="small" style="margin-top:6px">Markiermodus: Tippe jetzt auf einen anderen Takt, um bis dorthin zu markieren.</div>`;
   h += hearControls();
@@ -1175,7 +1180,7 @@ function showRangeInfo() {
     if (act === 'clear') { clearSelection(); }
     if (act.startsWith('hear')) { setHear(+act.slice(4)); showRangeInfo(); }
     if (act === 'addsec') { endMarkMode(); markSelection(); addSection(a, b); showRangeInfo(); if (PROBE) { const inp = $('#secName'); if (inp) { inp.focus(); inp.select(); } } }
-    if (act.startsWith('beat')) { toggleBeatExplain(+act.slice(4)); if (!S.explain) { S.explain = true; save(); syncExp(); } }
+    if (act.startsWith('beat')) { if (PROBE && S.explainLock) return; toggleBeatExplain(+act.slice(4)); if (!S.explain) { S.explain = true; save(); syncExp(); } }
   });
   infoMode = 'range';
   if (sec) { const inp = $('#secName');
