@@ -1,6 +1,13 @@
 // ===== Musikalische Analyse + MEI-Erzeugung (läuft im Browser und in Node) =====
 // Gilt für jedes Stück: Taktart, Tonart, Auftakt und Stimmen kommen aus dem Stück-JSON.
 let TPW = 96, MEASURE = 96, BEAT = 24, UNIT = 24, KEY_ALTER = {}, PIECE = null;
+// Harmonierhythmus: eine Harmonie je Zählzeit ('zz'), je halbem Takt ('halb') oder je Takt ('takt')
+let HR_MODE = 'zz', HBEAT = 24;
+function setHarmRhythm(mode) { HR_MODE = ['zz', 'halb', 'takt'].includes(mode) ? mode : 'zz'; if (PIECE) setupPiece(PIECE); }
+// Welche Einteilungen passen zur Taktart? (4/4: alle drei, 3/4 und 6/8: Zählzeit und Takt, 3/8: nur Takt)
+function harmRhythmModes() { const per = Math.round(MEASURE / BEAT); return ['zz'].concat(per % 2 === 0 && per >= 4 ? ['halb'] : [], per > 1 ? ['takt'] : []); }
+// Zählzeit, auf der eine Harmonie beginnt (für Beschriftungen wie „Zählzeit 3“)
+function hbZz(bt) { return bt.beat * Math.max(1, Math.round(HBEAT / BEAT)) + 1; }
 const STEP_NAMES = 'cdefgab';
 const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6], FLAT_ORDER = [6, 2, 5, 1, 4, 0, 3];
 
@@ -11,6 +18,8 @@ function setupPiece(piece) {
   UNIT = TPW / den;
   const compound = num % 3 === 0 && num > 3 && den >= 8;
   BEAT = compound ? 3 * UNIT : (num === 3 && den >= 8 ? MEASURE : UNIT);
+  const per = Math.round(MEASURE / BEAT);
+  HBEAT = HR_MODE === 'takt' ? MEASURE : HR_MODE === 'halb' && per % 2 === 0 && per >= 4 ? MEASURE / 2 : BEAT;
   KEY_ALTER = {};
   const f = piece.key.fifths;
   if (f > 0) SHARP_ORDER.slice(0, f).forEach(s => KEY_ALTER[s] = 1);
@@ -181,7 +190,7 @@ function detectChord(model, from, to, key, noLook) {
   // Terz fehlt in diesem Schlag (z. B. Präludium C-Dur: d–a–d, das f kommt erst danach)?
   // Dann entscheidet der nächste Schlag über Dur/Moll, sofern derselbe Grundton bleibt.
   if (best && !noLook && w[(best.root + (CHORDS.find(c => c.q === best.q).iv[1])) % 12] === 0) {
-    const ext = detectChord(model, from, to + BEAT, key, true);
+    const ext = detectChord(model, from, to + HBEAT, key, true);
     if (ext && ext.root === best.root) { best.q = ext.q; best.pcs = ext.pcs; }
   }
   if (best && best.q === 'dim7') {
@@ -303,7 +312,8 @@ function applyOwn(model, H, ov) {
     H.autoKeys = auto;
     H.beats.forEach(b => { if (km[b.measure]) b.keyOwn = true; });
   }
-  for (const [i, o] of Object.entries(ov.beats || {})) {
+  // eigene Akkord-Deutungen gelten nur im Harmonierhythmus, in dem sie angelegt wurden
+  for (const [i, o] of Object.entries((HR_MODE === 'zz' ? ov.beats : (ov.beatsHR || {})[HR_MODE]) || {})) {
     const bt = H.beats[+i]; if (!bt) continue;
     const auto = bt.chord; bt.auto = auto;
     bt.chord = makeChord(model, bt, o.root, o.q); bt.chord.own = true; if (auto) bt.chord.ev = auto.ev;
@@ -311,10 +321,10 @@ function applyOwn(model, H, ov) {
   return H;
 }
 function harmonize(model, keys) {
-  const beats = [], perMeasure = Math.round(MEASURE / BEAT);
+  const beats = [], perMeasure = Math.round(MEASURE / HBEAT);
   for (let m = 1; m <= model.measures; m++) {
     for (let b = 0; b < perMeasure; b++) {
-      const from = (m - 1) * MEASURE + b * BEAT, to = from + BEAT;
+      const from = (m - 1) * MEASURE + b * HBEAT, to = from + HBEAT;
       const key = keys[m - 1];
       const ch = detectChord(model, from, to, key);
       if (ch) { ch.roman = chordRoman(ch, key); ch.func = functionLabel(ch, key); ch.name = chordName(ch, model, from, to); ch.quality = QUALITY_TEXT[ch.q]; }
@@ -344,7 +354,7 @@ function lowPc(model, b) {   // tiefster Ton irgendwo im Schlag
 function cadences(beats, K, i0, i1) {
   const M = MODEL_FOR_CAD, ch = i => beats[i] && beats[i].chord, out = [];
   const dom = (K.tonic + 7) % 12, lt = (K.tonic + 11) % 12, tq = K.minor ? 'min' : 'maj';
-  const one = Math.round(MEASURE / BEAT) === 1;
+  const one = Math.round(MEASURE / HBEAT) === 1;
   for (let j = Math.max(1, i0); j <= Math.min(beats.length - 1, i1); j++) {
     const t = ch(j); if (!t || t.root !== K.tonic || t.q !== tq || bassPc(M, beats[j]) !== K.tonic) continue;
     let i = j - 1; while (ch(i) && ch(i).root === K.tonic && ch(i).q === tq && bassPc(M, beats[i]) === K.tonic) i--;
@@ -360,9 +370,9 @@ function cadences(beats, K, i0, i1) {
 // Ausweichung oder Modulation? Passt die Musik nach der Kadenz (vier Takte, eine Phrase) wieder besser
 // zur alten Tonart (z. B. c statt cis), war es nur eine Ausweichung (Tonikalisierung).
 function persists(beats, K, P, j) {
-  const M = MODEL_FOR_CAD, pm = Math.round(MEASURE / BEAT);
+  const M = MODEL_FOR_CAD, pm = Math.round(MEASURE / HBEAT);
   const from = beats[j].to, to = Math.min(beats[beats.length - 1].to, beats[j].from + (pm === 1 ? 8 : 4) * MEASURE);
-  if (to - from < BEAT) return true;   // Schluss des Stücks
+  if (to - from < HBEAT) return true;   // Schluss des Stücks
   const h = pcHist(M.notes, from, to);
   const prof = k => { const base = k.minor ? KK_MIN : KK_MAJ; return base.map((_, i) => base[(i - k.tonic + 12) % 12]); };
   return corr(h, prof(K)) > corr(h, prof(P));
@@ -396,7 +406,7 @@ function analyzeHarmony(model, ov) {
   }
   return applyOwn(model, H, ov);
 }
-function beatAt(harmony, t) { return harmony.beats[Math.min(harmony.beats.length - 1, Math.floor(t / BEAT + 1e-9))]; }
+function beatAt(harmony, t) { return harmony.beats[Math.min(harmony.beats.length - 1, Math.floor(t / HBEAT + 1e-9))]; }
 
 function noteRole(n, harmony) {
   const bt = beatAt(harmony, n.onset);
@@ -493,13 +503,13 @@ function buildMEI(model, harmony, opts) {
       for (let b = 0; b < per; b++) {
         const bt = harmony.beats[(m - 1) * per + b];
         if (!bt || !bt.chord) continue;
-        if (m === 1 && P.pickup && b * BEAT < shift - 1e-6) continue;
+        if (m === 1 && P.pickup && b * HBEAT < shift - 1e-6) continue;
         const prev = harmony.beats[(m - 1) * per + b - 1];
         const keyChanged = !prev || prev.key.tonic !== bt.key.tonic || prev.key.minor !== bt.key.minor;
         const L = c => (opts.func ? c.func : c.roman).replace(/ \(picardische Terz\)/, '');
         if (!keyChanged && !bt.chord.own && prev && prev.chord && !prev.chord.own && L(prev.chord) === L(bt.chord)) continue;
         const txt = (keyChanged ? keyShort(bt.key) + ': ' : '') + L(bt.chord);
-        const pos = b * BEAT - (m === 1 ? shift : 0);
+        const pos = b * HBEAT - (m === 1 ? shift : 0);
         out.push(`<harm xml:id="h${m}_${b}" staff="${bassStaff}" tstamp="${+(1 + pos / UNIT).toFixed(3)}" place="below">${esc(txt)}</harm>`);
       }
     }
@@ -576,4 +586,4 @@ function eventXML(e, opts, inChord) {
   return inner ? a + '>' + inner + '</note>' : a + '/>';
 }
 
-if (typeof module !== 'undefined') module.exports = { setupPiece, buildModel, analyzeHarmony, computeAccidentals, buildMEI, noteRole, helmholtz, keyName, beatAt, get MEASURE() { return MEASURE; }, get BEAT() { return BEAT; } };
+if (typeof module !== 'undefined') module.exports = { setHarmRhythm, setupPiece, buildModel, analyzeHarmony, computeAccidentals, buildMEI, noteRole, helmholtz, keyName, beatAt, get MEASURE() { return MEASURE; }, get BEAT() { return BEAT; } };

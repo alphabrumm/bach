@@ -130,6 +130,7 @@ async function snapFromVorlage(v) {
   if (E.erklaerung === false || /gesperrt|aus/i.test(String(E.erklaerung))) S0.explain = false;
   if (/gesperrt|aus/i.test(String(E.erklaerung))) S0.explainLock = true;   // Schüler können die Erklärung nicht aufklappen
   if (E.warum != null) S0.why = !!E.warum;
+  if (E.harmonierhythmus) S0.hr = { zaehlzeit: 'zz', 'zählzeit': 'zz', halbe: 'halb', halb: 'halb', takt: 'takt' }[String(E.harmonierhythmus).toLowerCase()] || 'zz';
   if (+E.fragen > 0) S0.fragen = Math.min(200, Math.round(+E.fragen));
   if (exam && E.harmonik == null) S0.harm = false;   // Prüfung: Harmonien sind Lösungen – nur zeigen, wenn die Vorlage es will
   if (exam && E.erklaerung == null) { S0.explain = false; S0.explainLock = true; }
@@ -178,14 +179,17 @@ async function snapFromVorlage(v) {
       if (secs.length) snap.store['bach.sections.' + snap.stueck] = JSON.stringify(secs);
     }
     if (V.harmonien) {
-      const own = { keys: {}, beats: {} }, Hv = V.harmonien;
-      const cur = piece; setupPiece(P); const per = Math.max(1, Math.round(MEASURE / BEAT)); if (cur) setupPiece(cur);
+      const own = { keys: {}, beats: {}, beatsHR: {} }, Hv = V.harmonien;
+      const cur = piece; setHarmRhythm(S0.hr); setupPiece(P);
+      const per = Math.max(1, Math.round(MEASURE / HBEAT)), step = Math.max(1, Math.round(HBEAT / BEAT));   // Zählzeiten → Harmonie-Einheiten
+      setHarmRhythm(S.hr); if (cur) setupPiece(cur);
       const ks = (Hv.tonarten || []).map(t => ({ m: clampM(t.ab != null ? t.ab : 1), k: parseKeyName(t.tonart) })).filter(t => t.k).sort((x, y) => x.m - y.m);
       ks.forEach((t, i) => { const end = i + 1 < ks.length ? ks[i + 1].m - 1 : P.measures; for (let m = t.m; m <= end; m++) own.keys[m] = { tonic: t.k.tonic, minor: t.k.minor }; });
       (Hv.akkorde || []).forEach(c => { const root = PCS[String(c.grundton || '').toLowerCase()], q = ART_Q[String(c.art || '').toLowerCase()];
-        if (root == null || !q || c.takt == null) return; const zz = Math.max(1, Math.min(per, +(c.zaehlzeit || 1)));
-        own.beats[(clampM(c.takt) - 1) * per + zz - 1] = { root, q }; });
-      if (Object.keys(own.keys).length || Object.keys(own.beats).length) snap.store['bach.harm.' + snap.stueck] = JSON.stringify(own);
+        if (root == null || !q || c.takt == null) return; const u = Math.max(0, Math.min(per - 1, Math.floor(((+c.zaehlzeit || 1) - 1) / step)));
+        const tgt = S0.hr === 'zz' || !S0.hr ? own.beats : (own.beatsHR[S0.hr] = own.beatsHR[S0.hr] || {});
+        tgt[(clampM(c.takt) - 1) * per + u] = { root, q }; });
+      if (Object.keys(own.keys).length || Object.keys(own.beats).length || Object.keys(own.beatsHR).length) snap.store['bach.harm.' + snap.stueck] = JSON.stringify(own);
     }
     if (Array.isArray(V.markierung) && V.markierung.length) { const a = clampM(V.markierung[0]), z = clampM(V.markierung[1] != null ? V.markierung[1] : V.markierung[0]); snap.ui.sel = [Math.min(a, z), Math.max(a, z)]; snap.ui.info = true; }
   }
@@ -333,6 +337,7 @@ function resetObj(obj, def, key) {
 function loadGlobals(snap) {
   Object.keys(S).forEach(k => delete S[k]); Object.assign(S, JSON.parse(JSON.stringify(DEFAULTS)));
   try { Object.assign(S, JSON.parse(STORE.get('bach.settings') || '{}')); } catch (e) {}
+  setHarmRhythm(S.hr);
   resetObj(RD, IM_DEF.RD, 'bach.read'); resetObj(HB, IM_DEF.HB, 'bach.hb'); resetObj(IV, IM_DEF.IV, 'im.iv');
   const q = snap.ui && snap.ui.cq; CQ.pos = q && q.pos >= 0 && q.pos < 12 ? q.pos : 0; CQ.minor = !!(q && q.minor); CQ.alt = !!(q && q.alt);
   hbTask = null; ivTask = null; rdRun = null; clearInterval(rdStart.t);

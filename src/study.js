@@ -280,7 +280,7 @@ async function hbRender() {
   setupPiece(t.P);   // Globale Taktmaße wieder auf das ganze Stück
   const pk = pieceKey(t.P), kn = pk.tonic === t.bt.key.tonic && pk.minor === t.bt.key.minor && t.meta.keyName ? t.meta.keyName : keyName(t.bt.key), lab = HB.cfg.lab === 'funk' ? 'Funktion' : 'Stufe';
   $('#hbMsg').innerHTML = `<b>${esc(t.meta.title)}</b> <span class="small">${[t.meta.keyName, t.meta.bwv ? 'BWV ' + t.meta.bwv : t.meta.composer ? esc(t.meta.composer) : ''].filter(Boolean).join(' · ')}</span><br>` +
-    `Welche ${lab} erklingt in <b>Takt ${(t.P.pickup ? t.bt.measure - 1 : t.bt.measure) + (t.P.mOff || 0)}</b>, Zählzeit ${t.bt.beat + 1}? <span class="small">(farbig markiert, Tonart: ${kn})</span>`;
+    `Welche ${lab} erklingt in <b>Takt ${(t.P.pickup ? t.bt.measure - 1 : t.bt.measure) + (t.P.mOff || 0)}</b>${HR_MODE === 'takt' ? '' : ', Zählzeit ' + hbZz(t.bt)}? <span class="small">(farbig markiert, Tonart: ${kn})</span>`;
 }
 function hbLabel(ch) { return (HB.cfg.lab === 'funk' ? ch.func : ch.roman).replace(/ \(.*\)$/, ''); }
 function hbOptions() {

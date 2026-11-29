@@ -38,9 +38,10 @@ const VOICE_COLORS = { 1: 'var(--v1)', 2: 'var(--v2)', 3: 'var(--v3)', 4: 'var(-
 const DUR_NAMES = { '1': 'Ganze', '2': 'Halbe', '4': 'Viertel', '8': 'Achtel', '16': 'Sechzehntel', '32': 'Zweiunddreißigstel' };
 
 // ---------- Einstellungen ----------
-const DEFAULTS = { col: 'voices', harm: true, ghosts: true, zoom: 1, orn: true, follow: false, explain: true, labels: 'stufen', why: false, tempoPct: 75, room: 'halle', instr: 'grand', mute: [], sampleBase: 'samples/salamander/' };
+const DEFAULTS = { hr: 'zz', col: 'voices', harm: true, ghosts: true, zoom: 1, orn: true, follow: false, explain: true, labels: 'stufen', why: false, tempoPct: 75, room: 'halle', instr: 'grand', mute: [], sampleBase: 'samples/salamander/' };
 let S = Object.assign({}, DEFAULTS);
 try { Object.assign(S, JSON.parse(STORE.get('bach.settings') || '{}')); } catch (e) {}
+setHarmRhythm(S.hr);
 // Flügel-Samples liegen inzwischen in der App (offline); die alte Online-Adresse wird umgestellt
 /*<web>*/if (S.sampleBase === 'https://tonejs.github.io/audio/salamander/') S.sampleBase = DEFAULTS.sampleBase;/*</web>*/
 const save = () => { STORE.set('bach.settings', JSON.stringify(S)); };
@@ -915,11 +916,14 @@ let own = { keys: {}, beats: {} }, OWN_KEY = 'bach.harm.none', altOpen = false, 
 function loadOwn(id) {
   OWN_KEY = 'bach.harm.' + id; own = { keys: {}, beats: {} }; altOpen = false;
   try { Object.assign(own, JSON.parse(STORE.get(OWN_KEY) || '{}')); } catch (e) {}
-  own.keys = own.keys || {}; own.beats = own.beats || {};
+  own.keys = own.keys || {}; own.beats = own.beats || {}; own.beatsHR = own.beatsHR || {};
 }
 function saveOwn() { STORE.set(OWN_KEY, JSON.stringify(own)); markDirty(); }
 const lab = ch => (S.labels === 'funk' ? ch.func : ch.roman).replace(/ \(picardische Terz\)/, '');
 const capName = s => s[0].toUpperCase() + s.slice(1);
+// eigene Akkord-Deutungen getrennt nach Harmonierhythmus (Zählzeit / halber Takt / Takt)
+function ownB() { if (HR_MODE === 'zz') return own.beats; own.beatsHR[HR_MODE] = own.beatsHR[HR_MODE] || {}; return own.beatsHR[HR_MODE]; }
+const hrWhere = bt => HR_MODE === 'takt' ? `Takt ${mLabel(bt.measure)}` : `Takt ${mLabel(bt.measure)}, Zählzeit ${hbZz(bt)}`;
 function reanalyze() {
   harmony = analyzeHarmony(model, own);
   pinBeat = openBeat; rerender();
@@ -928,7 +932,7 @@ function reanalyze() {
 function beatBoxHTML(i) {
   const bt = harmony.beats[i], ch = bt.chord;
   const tag = ch && ch.own ? ' · <span class="owntag">deine Deutung</span>' : bt.keyOwn ? ' · <span class="owntag">deine Tonart</span>' : '';
-  let h = `<div class="small" style="font-style:normal;margin-bottom:2px">Takt ${mLabel(bt.measure)}, Zählzeit ${bt.beat + 1}${tag}</div>`;
+  let h = `<div class="small" style="font-style:normal;margin-bottom:2px">${hrWhere(bt)}${tag}</div>`;
   h += (S.labels === 'funk' && ch && lab(ch) !== ch.roman ? `<b>${lab(ch)}</b> · ` : '') + explainChord(bt);
   if (ch && ch.own) h += `<div class="small" style="margin-top:4px">Vorschlag der App: ${bt.auto ? lab(bt.auto) + ' (' + bt.auto.name + ')' : 'keiner'}</div>`;
   h += `<div class="exbtns"><button data-act="why" class="${S.why ? 'act' : ''}">Warum?</button><button data-act="alt" class="${altOpen ? 'act' : ''}">Andere Deutung</button></div>`;
@@ -1002,10 +1006,10 @@ function ownAct(act) {
   if (act === 'why') { S.why = !S.why; save(); box.innerHTML = beatBoxHTML(i); requestAnimationFrame(keepSelectionVisible); return true; }
   if (act === 'alt') { altOpen = !altOpen; box.innerHTML = beatBoxHTML(i); requestAnimationFrame(keepSelectionVisible); return true; }
   const setBeat = (root, q) => { const auto = bt.auto || (bt.chord && !bt.chord.own ? bt.chord : null);
-    if (auto && auto.root === root && auto.q === q) delete own.beats[i]; else own.beats[i] = { root, q }; };
+    if (auto && auto.root === root && auto.q === q) delete ownB()[i]; else ownB()[i] = { root, q }; };
   if (act.startsWith('pick')) { const [r, q] = act.slice(4).split('_'); setBeat(+r, q); }
   if (act === 'ownset') setBeat(+$('#ownRoot').value, $('#ownQ').value);
-  if (act === 'ownreset') delete own.beats[i];
+  if (act === 'ownreset') delete ownB()[i];
   if (act === 'keyset') { const [t, mi] = $('#ownKey').value.split('_'); for (let m = selRange.a; m <= selRange.b; m++) { const k = harmony.autoKeys[m - 1];
     if (k.tonic === +t && !!k.minor === (mi === '1')) delete own.keys[m]; else own.keys[m] = { tonic: +t, minor: mi === '1' }; } }
   if (act === 'keyreset') for (let m = selRange.a; m <= selRange.b; m++) delete own.keys[m];
@@ -1163,7 +1167,7 @@ function showRangeInfo() {
   // Aktueller Takt groß, die übrigen markierten Takte links/rechts klein
   const cur = analysisMeasure();
   const big = m => { const mb = bs.filter(x => x.measure === m);
-    return `<div class="main">${single ? '' : `<div class="mlbl">Takt ${mLabel(m)}</div>`}<div class="beats" style="grid-template-columns:repeat(${Math.min(4, harmony.perMeasure)},1fr)">${mb.map((x, i) => `<button class="beat${(x.chord && x.chord.own) || x.keyOwn ? ' own' : ''}" data-act="beat${bi(x)}"><i>${i + 1}</i><b>${x.chord ? lab(x.chord) : '–'}</b>${x.chord ? x.chord.name : ''}</button>`).join('')}</div></div>`; };
+    return `<div class="main">${single ? '' : `<div class="mlbl">Takt ${mLabel(m)}</div>`}<div class="beats" style="grid-template-columns:repeat(${Math.min(4, harmony.perMeasure)},1fr)">${mb.map((x, i) => `<button class="beat${(x.chord && x.chord.own) || x.keyOwn ? ' own' : ''}" data-act="beat${bi(x)}"><i>${HR_MODE === 'takt' ? 'Takt' : hbZz(x)}</i><b>${x.chord ? lab(x.chord) : '–'}</b>${x.chord ? x.chord.name : ''}</button>`).join('')}</div></div>`; };
   const mini = m => `<div class="mini"><i>T. ${mLabel(m)}</i>${bs.filter(x => x.measure === m).map(x => `<button class="rn${(x.chord && x.chord.own) || x.keyOwn ? ' own' : ''}" data-act="beat${bi(x)}">${x.chord ? lab(x.chord) : '–'}</button>`).join('')}</div>`;
   const before = [], after = []; for (let m = a; m <= b; m++) { if (m < cur) before.push(m); if (m > cur) after.push(m); }
   if (!noHarm) h += `<div class="harmstrip">${before.length ? `<div class="side l">${before.map(mini).join('')}</div>` : ''}${big(cur)}${after.length ? `<div class="side r">${after.map(mini).join('')}</div>` : ''}</div>`;
@@ -2020,6 +2024,10 @@ function syncPanel() {
   $$('#colSeg button').forEach(b => b.classList.toggle('act', b.dataset.c === S.col));
   $('#harmSw').classList.toggle('act', S.harm);
   $$('#labSeg button').forEach(b => b.classList.toggle('act', b.dataset.l === S.labels));
+  { const modes = model ? harmRhythmModes() : ['zz', 'halb', 'takt'], per = model ? Math.round(MEASURE / BEAT) : 4;
+    const L = { zz: `Zählzeit (${per})`, halb: 'halber Takt (2)', takt: 'ganzer Takt (1)' };
+    const eff = !model ? HR_MODE : HBEAT === BEAT ? 'zz' : HBEAT === MEASURE ? 'takt' : 'halb';   // wirksame Einteilung (3/4 kennt keinen halben Takt)
+    $$('#hrSeg button').forEach(b => { b.style.display = modes.includes(b.dataset.h) ? '' : 'none'; b.textContent = L[b.dataset.h]; b.classList.toggle('act', b.dataset.h === eff); }); }
   $('#ornSw').classList.toggle('act', S.orn);
   $$('#roomSeg button').forEach(b => b.classList.toggle('act', b.dataset.r === S.room));
   $('#ghostSw').classList.toggle('act', S.ghosts);
@@ -2028,6 +2036,10 @@ function syncPanel() {
 }
 syncPanel();
 $('#colSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.col = b.dataset.c; save(); syncPanel(); decorate(); };
+$('#hrSeg').onclick = e => { const b = e.target.closest('button'); if (!b || b.dataset.h === HR_MODE) return;
+  S.hr = b.dataset.h; save(); setHarmRhythm(S.hr); syncPanel();
+  if (model) { collapseExplain(); pinBeat = null; harmony = analyzeHarmony(model, own); rerender(); if (infoMode === 'range' && selRange && infoShown()) showRangeInfo(); }
+};
 $('#labSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.labels = b.dataset.l; save(); syncPanel(); rerender(); if (infoMode === 'range' && infoShown()) { pinBeat = openBeat; showRangeInfo(); } };
 $('#harmSw').onclick = () => { S.harm = !S.harm; save(); syncPanel(); rerender(); };
 $('#ornSw').onclick = () => { S.orn = !S.orn; save(); syncPanel(); };

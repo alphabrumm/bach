@@ -547,6 +547,7 @@ input{-webkit-user-select:text;user-select:text}
   <div class="opt"><span>Färbung</span>
     <div class="seg" id="colSeg"><button data-c="none">aus</button><button data-c="voices">Stimmen</button><button data-c="hands">Hände</button></div></div>
   <div class="opt"><span>Harmonik im Notenbild</span><button class="sw" id="harmSw"></button></div>
+  <div class="opt"><span>Harmonien pro Takt</span><div class="seg" id="hrSeg"><button data-h="zz">Zählzeit</button><button data-h="halb">halber Takt</button><button data-h="takt">ganzer Takt</button></div></div>
   <div class="opt"><span>Harmonik als</span><div class="seg" id="labSeg"><button data-l="stufen">Stufen</button><button data-l="funk">Funktionen</button></div></div>
   <div class="opt"><span>Verzierungen &amp; Vorschläge spielen</span><button class="sw" id="ornSw"></button></div>
   <div class="opt"><span>Geister-Vorzeichen <span class="small" id="ghostCount"></span></span><button class="sw" id="ghostSw"></button></div>
@@ -559,7 +560,7 @@ input{-webkit-user-select:text;user-select:text}
   <div class="opt" style="display:block"><div>Klangquelle Flügel (Samples)</div>
     <input type="text" id="sampleBase" spellcheck="false" autocapitalize="off">
     <div class="small">Ordner mit A1.mp3, C2.mp3, Ds2.mp3, Fs2.mp3 … (Salamander-Benennung). Standard: Tone.js-Salamander.</div></div>
-  <div class="small" style="margin-top:6px">Harmonik ist eine automatische Schätzung pro punktierter Viertel und kann irren.</div>
+  <div class="small" style="margin-top:6px">Harmonik ist eine automatische Schätzung und kann irren.</div>
 </div>
 <div id="toast"></div>
 
