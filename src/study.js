@@ -9,8 +9,8 @@ const MEI_FOOT = '</section></score></mdiv></body></music></mei>';
 const NATS = [0, 2, 4, 5, 7, 9, 11], LETTERS = 'cdefgab';
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const pick = a => a[Math.floor(Math.random() * a.length)];
-function loadStore(k, d) { try { return Object.assign(d, JSON.parse(localStorage.getItem(k) || '{}')); } catch (e) { return d; } }
-function saveStore(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function loadStore(k, d) { try { return Object.assign(d, JSON.parse(STORE.get(k) || '{}')); } catch (e) { return d; } }
+function saveStore(k, v) { STORE.set(k, JSON.stringify(v)); }
 const fmtS = s => s < 10 ? s.toFixed(1).replace('.', ',') + ' s' : Math.round(s) + ' s';
 
 // ---------- Klaviatur ----------
@@ -102,7 +102,7 @@ function rdPress(m) {
   RD.total[ok ? 'ok' : 'bad']++;
   if (rdRun) { rdRun[ok ? 'ok' : 'bad']++; if (ok) { rdRun.streak++; rdRun.best = Math.max(rdRun.best, rdRun.streak); rdRun.times.push(dt); } else rdRun.streak = 0; }
   saveStore('bach.read', RD);
-  rdLock = true;
+  rdLock = true; hook('answer', 'note', ok);
   const names = rdTask.notes.map(rdName).join(' – ');
   // Tasten einfärben: gedrückte richtig grün / falsch rot, nicht gefundene als Hinweis
   rdKb.clear('down');
@@ -207,7 +207,7 @@ const HB_LEVEL = {
   3: { t: 'Mit Zwischendominanten', d: 'auch V/x, vii°/x und leiterfremde Klänge', ok: r => true },
 };
 async function hbPiece(id) {
-  if (!hbCache[id]) hbCache[id] = await fetch('pieces/' + id + '.json').then(r => r.json());
+  if (!hbCache[id]) hbCache[id] = await DATA.piece(id);
   return hbCache[id];
 }
 // Zählzeiten, die sich gut zum Üben eignen: eindeutige Deutung (oder vom Nutzer bestätigt), kein Tonartwechsel daneben
@@ -236,11 +236,11 @@ async function hbNext() {
   if (hbBusy) return; hbBusy = true;
   $('#hbMsg').innerHTML = 'Suche eine passende Stelle …'; $('#hbOpts').innerHTML = ''; $('#hbAfter').innerHTML = '';
   try {
-    const pool = catalog.filter(c => c.available !== false && c.book && (HB.cfg.book === 'all' || c.book === HB.cfg.book));
+    const pool = PROBE ? IMX.hbPool() : catalog.filter(c => c.available !== false && c.book && (HB.cfg.book === 'all' || c.book === HB.cfg.book));
     for (let tries = 0; tries < 8; tries++) {
       const meta = pick(pool), P = await hbPiece(meta.id);
       const M = buildModel(P); computeAccidentals(M);
-      let ov = null; try { ov = JSON.parse(localStorage.getItem('bach.harm.' + meta.id) || 'null'); } catch (e) {}
+      let ov = null; try { ov = JSON.parse(STORE.get('bach.harm.' + meta.id) || 'null'); } catch (e) {}
       const H = analyzeHarmony(M, ov);
       const cands = hbCandidates(P, M, H, HB.cfg.level); if (!cands.length) continue;
       const i = pick(cands);
@@ -275,8 +275,8 @@ async function hbRender() {
   EM.notes.filter(n => n.onset < to - 1e-6 && n.onset + n.ticks > from + 1e-6).forEach(n => { const el = document.getElementById(n.id); if (el) el.classList.add('tgt'); });
   setupPiece(t.P);   // Globale Taktmaße wieder auf das ganze Stück
   const pk = pieceKey(t.P), kn = pk.tonic === t.bt.key.tonic && pk.minor === t.bt.key.minor && t.meta.keyName ? t.meta.keyName : keyName(t.bt.key), lab = HB.cfg.lab === 'funk' ? 'Funktion' : 'Stufe';
-  $('#hbMsg').innerHTML = `<b>${t.meta.title}</b> <span class="small">${t.meta.keyName || ''} · BWV ${t.meta.bwv}</span><br>` +
-    `Welche ${lab} erklingt in <b>Takt ${t.P.pickup ? t.bt.measure - 1 : t.bt.measure}</b>, Zählzeit ${t.bt.beat + 1}? <span class="small">(farbig markiert, Tonart: ${kn})</span>`;
+  $('#hbMsg').innerHTML = `<b>${esc(t.meta.title)}</b> <span class="small">${[t.meta.keyName, t.meta.bwv ? 'BWV ' + t.meta.bwv : t.meta.composer ? esc(t.meta.composer) : ''].filter(Boolean).join(' · ')}</span><br>` +
+    `Welche ${lab} erklingt in <b>Takt ${(t.P.pickup ? t.bt.measure - 1 : t.bt.measure) + (t.P.mOff || 0)}</b>, Zählzeit ${t.bt.beat + 1}? <span class="small">(farbig markiert, Tonart: ${kn})</span>`;
 }
 function hbLabel(ch) { return (HB.cfg.lab === 'funk' ? ch.func : ch.roman).replace(/ \(.*\)$/, ''); }
 function hbOptions() {
@@ -305,7 +305,7 @@ function hbAnswer(btn) {
   $$('#hbOpts button').forEach(b => { b.disabled = true; if (b.dataset.l === correct) b.classList.add('ok'); });
   if (!ok) btn.classList.add('bad');
   const cat = correct.replace(/[0-9°øv]+$/, '').replace(/\/.*/, '/x') || correct;
-  HB.cat[cat] = HB.cat[cat] || { ok: 0, bad: 0 }; HB.cat[cat][ok ? 'ok' : 'bad']++; HB.total[ok ? 'ok' : 'bad']++; saveStore('bach.hb', HB);
+  HB.cat[cat] = HB.cat[cat] || { ok: 0, bad: 0 }; HB.cat[cat][ok ? 'ok' : 'bad']++; HB.total[ok ? 'ok' : 'bad']++; saveStore('bach.hb', HB); hook('answer', 'harm', ok);
   // Erklärung: die Texte aus der Notenansicht, mit den Daten dieses Stücks
   const sv = [model, harmony, piece]; let txt = '';
   try { setupPiece(t.P); model = t.M; harmony = t.H; piece = t.P; txt = explainChord(t.bt); } catch (e) { txt = ''; } finally { [model, harmony, piece] = sv; }
@@ -337,7 +337,7 @@ function hbSetup() {
   const c = HB.cfg;
   const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-hbc="${k}:${v}" class="${String(c[k]) === String(v) ? 'act' : ''}">${l}</button>`).join('')}</div>`;
   $('#hbCfg').innerHTML =
-    `<div class="opt"><span>Stücke</span>${seg('book', [['all', 'alle'], ['inv', 'Inventionen'], ['wtk1', 'WTK I'], ['gold', 'Goldberg']])}</div>` +
+    (PROBE ? '' : `<div class="opt"><span>Stücke</span>${seg('book', [['all', 'alle'], ['inv', 'Inventionen'], ['wtk1', 'WTK I'], ['gold', 'Goldberg']])}</div>`) +
     `<div class="opt"><span>Stufe</span>${seg('level', [[1, HB_LEVEL[1].t], [2, HB_LEVEL[2].t], [3, HB_LEVEL[3].t]])}</div>` +
     `<div class="opt"><span>Antworten als</span>${seg('lab', [['stufen', 'Stufen'], ['funk', 'Funktionen']])}</div>` +
     `<div class="small">${HB_LEVEL[c.level].d}</div>`;

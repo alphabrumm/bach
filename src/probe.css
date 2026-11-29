@@ -1,0 +1,38 @@
+/* ---------- Inspector Music ---------- */
+.backupBtn,#sampleBase,#sampleBase+.small,#instr option[value="harp"]{display:none!important}
+.viewPanelSample{display:none}
+.tb.imReset{font-size:22px;min-width:44px}
+#imHomeMsg{color:#f3c9a8;text-align:center;font-size:17px;padding:0 16px;min-height:0}
+.libhead p{letter-spacing:.06em}
+.ivans{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));max-width:none}
+.ivans button{font-size:18px;min-height:48px}
+.ivear{font-size:64px;text-align:center;color:var(--ink2);padding:18px 0 6px}
+.ivafter .plays{display:flex;flex-wrap:wrap;gap:6px}
+.ivafter .plays button,.ivpick button{font-family:inherit;font-size:16px;border:1px solid rgba(107,88,67,.4);background:rgba(255,255,255,.3);border-radius:9px;padding:8px 11px;min-height:44px;color:var(--ink)}
+.ivafter .plays button.primary{background:#2f6b4f;color:#fff;border-color:#2f6b4f}
+.ivpick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.ivpick button.act{background:#2f6b4f;color:#fff;border-color:#2f6b4f}
+.rate:has(.colbtn){display:flex;flex-wrap:wrap;gap:8px}
+.rate .colbtn{width:44px;height:44px;border-radius:50%;color:#fff;font-size:18px;border:2px solid rgba(0,0,0,.15)}
+.rate .colbtn.act{outline:3px solid var(--ink);outline-offset:2px}
+.imdlg{position:fixed;inset:0;background:rgba(20,14,10,.55);display:none;align-items:center;justify-content:center;z-index:80;padding:16px}
+.imdlg.show{display:flex}
+.imbox{max-width:360px;width:100%;border-radius:14px;padding:18px 20px;background:var(--paper);box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.imbox h3{margin:0 0 6px;font-size:24px}.imbox p{margin:0 0 14px;font-size:18px}
+.imbtns{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.imbtns button{font-family:inherit;font-size:18px;min-height:44px;padding:6px 16px;border-radius:10px;border:1px solid rgba(107,88,67,.45);background:rgba(255,255,255,.5)}
+.imbtns .danger{background:#9b2d2a;color:#fff;border-color:#9b2d2a}
+#roBanner{display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--safe-b) + 10px);z-index:90;background:#2b2119;color:#f5eddb;border-radius:20px;padding:6px 16px;font-size:16px;letter-spacing:.04em;pointer-events:none;opacity:.92}
+body.ro #roBanner{display:block}
+body.ro button,body.ro input,body.ro select,body.ro .kb,body.ro #circle,body.ro .book,body.ro .desk{opacity:.55;pointer-events:none}
+body.ro #page{pointer-events:none}
+body.ro .imReset{display:none}
+/* schmale Spalte neben dem Lernpfad */
+@media (max-width:520px){
+  .shelf{gap:14px!important;padding-left:12px!important;padding-right:12px!important}
+  .topbar .title{font-size:17px}
+  .ivans{grid-template-columns:1fr 1fr}
+}
+@media (max-width:380px){
+  #scoreView .topbar{flex-wrap:wrap;height:auto!important;row-gap:2px}
+}

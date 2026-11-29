@@ -1,28 +1,52 @@
 // ===================== App =====================
 (function () {
 'use strict';
+/*PRELUDE*/
+/*<web>*/
+// Datenzugriff der Web-App (in Inspector Music ersetzt durch eingebettete Daten und den Stand des Players)
+const PROBE = false;
+const STORE = {
+  get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
+  del: k => { try { localStorage.removeItem(k); } catch (e) {} },
+  keys: () => { try { return Object.keys(localStorage); } catch (e) { return []; } },
+};
+const DATA = {
+  catalog: () => fetch('pieces/index.json').then(r => r.json()),
+  piece: id => fetch('pieces/' + id + '.json').then(r => { if (!r.ok) throw new Error('Stück fehlt'); return r.json(); }),
+  notes: id => fetch('pieces/notes/' + id + '.json').then(r => r.ok ? r.json() : null).catch(() => null),
+  sample: (base, file) => fetch(base + file).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
+  ir: room => fetch('ir/' + room + '.wav').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null),
+};
+const srcLink = s => `<a href="${s.u}" target="_blank" rel="noopener">${s.t}</a>`;
+const VEROVIO_SRC = ['lib/verovio-toolkit-wasm.js', 'https://www.verovio.org/javascript/latest/verovio-toolkit-wasm.js',
+  'https://cdn.jsdelivr.net/npm/verovio@4.3.1/dist/verovio-toolkit-wasm.js'];
+/*</web>*/
+// Andockpunkte für Inspector Music (in der Web-App ohne Wirkung)
+const HOOK = {};
+const hook = (n, ...a) => { try { if (HOOK[n]) HOOK[n](...a); } catch (e) { console.warn('hook', n, e); } };
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 
 // ---------- Modell & Analyse ----------
 let model = null, harmony = null, playable = [], TOTAL = 0, piece = null, catalog = [];
 let VOICE_NAMES = { 1: 'Sopran', 2: 'Alt', 3: 'Bass' };
-const mLabel = m => (piece && piece.pickup ? m - 1 : m); // Taktnummer wie in der Ausgabe (Auftakt = 0)
+const mLabel = m => (piece && piece.pickup ? m - 1 : m) + ((piece && piece.mOff) || 0); // Taktnummer wie in der Ausgabe (Auftakt = 0; Ausschnitte zählen weiter)
 const VOICE_COLORS = { 1: 'var(--v1)', 2: 'var(--v2)', 3: 'var(--v3)', 4: 'var(--v4)' };
 const DUR_NAMES = { '1': 'Ganze', '2': 'Halbe', '4': 'Viertel', '8': 'Achtel', '16': 'Sechzehntel', '32': 'Zweiunddreißigstel' };
 
 // ---------- Einstellungen ----------
 const DEFAULTS = { col: 'voices', harm: true, ghosts: true, zoom: 1, orn: true, follow: false, explain: true, labels: 'stufen', why: false, tempoPct: 75, room: 'halle', instr: 'grand', mute: [], sampleBase: 'samples/salamander/' };
 let S = Object.assign({}, DEFAULTS);
-try { Object.assign(S, JSON.parse(localStorage.getItem('bach.settings') || '{}')); } catch (e) {}
+try { Object.assign(S, JSON.parse(STORE.get('bach.settings') || '{}')); } catch (e) {}
 // Flügel-Samples liegen inzwischen in der App (offline); die alte Online-Adresse wird umgestellt
-if (S.sampleBase === 'https://tonejs.github.io/audio/salamander/') S.sampleBase = DEFAULTS.sampleBase;
-const save = () => { try { localStorage.setItem('bach.settings', JSON.stringify(S)); } catch (e) {} };
+/*<web>*/if (S.sampleBase === 'https://tonejs.github.io/audio/salamander/') S.sampleBase = DEFAULTS.sampleBase;/*</web>*/
+const save = () => { STORE.set('bach.settings', JSON.stringify(S)); };
 
 function toast(msg, ms = 2200) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); }
 
 // ---------- Ansichten ----------
-function show(id) { $$('.view').forEach(v => v.classList.toggle('show', v.id === id)); hideCards(); }
+function show(id) { $$('.view').forEach(v => v.classList.toggle('show', v.id === id)); hideCards(); hook('view', id); }
 function hideCards() { if (typeof clearChordMarks === 'function') clearChordMarks(); $('#info').classList.remove('show'); $('#viewPanel').classList.remove('show'); $('#aboutPanel').classList.remove('show'); $('#page').style.paddingBottom = ''; if (typeof syncSelTools === 'function') syncSelTools(); }
 
 // Scroll-Bereiche nie ganz oben/unten (Safari-Wischgeste beendet sonst das Vollbild)
@@ -332,8 +356,8 @@ function renderCircle() {
   svg.innerHTML = h;
   $('#cqSigBtn').textContent = S.cqSig !== false ? 'Vorzeichen ausblenden' : 'Vorzeichen einblenden';
 }
-$('#cqSigBtn').onclick = () => { S.cqSig = S.cqSig === false; save(); renderCircle(); };
-$('#circle').addEventListener('click', e => { const s = e.target.closest('.seg'); if (!s) return; CQ.pos = +s.dataset.p; CQ.minor = s.dataset.m === '1'; CQ.alt = false; renderCircle(); renderCircleDetail(); cqPlay('tonic'); });
+$('#cqSigBtn').onclick = () => { S.cqSig = S.cqSig === false; save(); renderCircle(); hook('cq'); };
+$('#circle').addEventListener('click', e => { const s = e.target.closest('.seg'); if (!s) return; CQ.pos = +s.dataset.p; CQ.minor = s.dataset.m === '1'; CQ.alt = false; renderCircle(); renderCircleDetail(); cqPlay('tonic'); hook('key'); });
 let cqTk = null, cqData = null, cqTimers = [];
 function renderCircleDetail() {
   const f = cqFifths(CQ.pos, CQ.alt), minor = CQ.minor, sc = cqScale(f, minor, true), tri = cqTriads(f, minor);
@@ -440,10 +464,10 @@ $('#circleDetail').addEventListener('click', e => {
   const g = e.target.closest('#studyStaff g.chord, #studyStaff g.note, .cqstaff g.chord');
   if (g && g.id) { if (g.id.startsWith('cqp')) { /* Verbindung: ganze Folge über den Knopf */ } else if (g.id.startsWith('cqx')) cqPlay('ex' + g.id.slice(3)); else if (g.id.startsWith('cqc')) cqPlay('tri' + g.id.slice(3)); else if (g.id.startsWith('cqs')) cqPlay('note' + g.id.slice(3)); return; }
   const b = e.target.closest('[data-act]'); if (!b) return; const act = b.dataset.act;
-  if (act === 'tabklassik' || act === 'tabjazz') { S.cqTab = act === 'tabjazz' ? 'jazz' : 'klassik'; save(); renderCircleDetail(); return; }
+  if (act === 'tabklassik' || act === 'tabjazz') { S.cqTab = act === 'tabjazz' ? 'jazz' : 'klassik'; save(); renderCircleDetail(); hook('cq'); return; }
   if (act === 'enh') { CQ.alt = !CQ.alt; renderCircle(); renderCircleDetail(); }
-  else if (act.startsWith('go')) { const [p, m] = act.slice(2).split('_'); CQ.pos = +p; CQ.minor = m === '1'; CQ.alt = false; renderCircle(); renderCircleDetail(); cqPlay('tonic'); }
-  else cqPlay(act);
+  else if (act.startsWith('go')) { const [p, m] = act.slice(2).split('_'); CQ.pos = +p; CQ.minor = m === '1'; CQ.alt = false; renderCircle(); renderCircleDetail(); cqPlay('tonic'); hook('key'); }
+  else { cqPlay(act); if (act.startsWith('prog')) hook('prog', act); }
 });
 
 // ---------- Inhalt ----------
@@ -479,7 +503,7 @@ function openBook(book) {
   renderToc(); show('bookView');
 }
 renderToc();
-fetch('pieces/index.json').then(r => r.json()).then(c => { catalog = c; renderToc(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
+DATA.catalog().then(c => { catalog = c; renderToc(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
 $('#bookView').addEventListener('click', e => {
   const en = e.target.closest('.entry'); if (!en) return;
   if (en.dataset.open) openPiece(en.dataset.open);
@@ -495,12 +519,10 @@ function loadScript(src) {
 }
 function initVerovio() {
   if (verovioReady) return verovioReady;
-  const urls = ['lib/verovio-toolkit-wasm.js', 'https://www.verovio.org/javascript/latest/verovio-toolkit-wasm.js',
-    'https://cdn.jsdelivr.net/npm/verovio@4.3.1/dist/verovio-toolkit-wasm.js'];
   verovioReady = (async () => {
-    for (const u of urls) {
+    for (const u of [null].concat(VEROVIO_SRC)) {   // null: schon eingebettet
       try {
-        await loadScript(u);
+        if (u) await loadScript(u);
         if (!window.verovio) continue;
         await new Promise(res => {
           const m = verovio.module;
@@ -510,6 +532,7 @@ function initVerovio() {
           setTimeout(res, 15000);
         });
         tk = new verovio.toolkit();
+        if (PROBE && verovio.enableLog) try { verovio.enableLog(verovio.LOG_OFF); } catch (e) {}   // keine Verovio-Warnungen in der Konsole
         return tk;
       } catch (e) { console.warn('Verovio-Quelle fehlgeschlagen', u, e); }
     }
@@ -523,14 +546,14 @@ async function openPiece(id) {
   stopPlayback(); clearSelection(); hideCards();
   show('scoreView');
   const meta = catalog.find(c => c.id === id) || { id };
-  const bk = BOOKS.find(b => b.id === meta.book); if (bk && bk !== curBook) { curBook = bk; ['#bookView', '#scoreView'].forEach(v => $(v).style.setProperty('--c', bk.c)); renderToc(); }
+  const bk = meta.book && BOOKS.find(b => b.id === meta.book); if (bk && bk !== curBook) { curBook = bk; ['#bookView', '#scoreView'].forEach(v => $(v).style.setProperty('--c', bk.c)); renderToc(); }
   $('#scoreView .topbar .title').textContent = `${meta.title || ''} · ${meta.keyName || ''}`;
-  $('#pageHead').innerHTML = `<h2>${meta.title || ''}</h2><div class="meta">${[meta.keyName, meta.bwv ? 'BWV ' + meta.bwv : '', meta.voicesLabel].filter(Boolean).join(' · ')}</div>`;
+  $('#pageHead').innerHTML = `<h2>${esc(meta.title || '')}</h2><div class="meta">${[meta.composer ? esc(meta.composer) : '', meta.keyName, meta.bwv ? 'BWV ' + meta.bwv : '', meta.voicesLabel].filter(Boolean).join(' · ')}</div>`;
   $('#score').innerHTML = '<div id="loading">Notenstecher bei der Arbeit …</div>';
   $('#secLayer').innerHTML = ''; $('#cursor').style.display = 'none'; layout = null; rendered = false;
   $('#aboutBtn').style.display = 'none';
   try {
-    const [p] = await Promise.all([fetch('pieces/' + id + '.json').then(r => { if (!r.ok) throw new Error('Stück fehlt'); return r.json(); }), initVerovio()]);
+    const [p] = await Promise.all([DATA.piece(id), initVerovio()]);
     piece = p;
     model = buildModel(piece); computeAccidentals(model); loadOwn(id); harmony = analyzeHarmony(model, own);
     playable = model.notes.filter(n => !n.tieEnd).sort((a, b) => a.onset - b.onset || a.role - b.role);
@@ -539,9 +562,10 @@ async function openPiece(id) {
     loadSections(id); buildChips(); syncPanel();
     playhead = piece.pickup ? MEASURE - piece.pickup : 0;
     loadAbout(id, meta);
-    try { localStorage.setItem('bach.last', id); } catch (e) {}
+    STORE.set('bach.last', id);
     $('#scroller').scrollTop = 1;
     render(); rendered = true;
+    hook('piece', id);
   } catch (e) {
     console.error(e);
     $('#score').innerHTML = '<div id="loading">Das Stück oder der Notenstecher (Verovio) konnte nicht geladen werden. Bitte Internetverbindung prüfen.</div>';
@@ -702,7 +726,7 @@ function updateCursor() {
   if (!p) { c.style.display = 'none'; return; }
   c.style.display = 'block'; c.style.left = p.x + 'px'; c.style.top = p.top + 'px'; c.style.height = p.h + 'px';
 }
-function markSelection() {
+function markSelection() { hook('sel');
   $$('#score g.note.sel').forEach(el => el.classList.remove('sel'));
   if (selNote) { const el = document.getElementById(selNote.id); el && el.classList.add('sel'); }
   syncSelTools();
@@ -888,10 +912,10 @@ function showNoteInfo(n) {
 let own = { keys: {}, beats: {} }, OWN_KEY = 'bach.harm.none', altOpen = false, pinBeat = null;
 function loadOwn(id) {
   OWN_KEY = 'bach.harm.' + id; own = { keys: {}, beats: {} }; altOpen = false;
-  try { Object.assign(own, JSON.parse(localStorage.getItem(OWN_KEY) || '{}')); } catch (e) {}
+  try { Object.assign(own, JSON.parse(STORE.get(OWN_KEY) || '{}')); } catch (e) {}
   own.keys = own.keys || {}; own.beats = own.beats || {};
 }
-function saveOwn() { try { localStorage.setItem(OWN_KEY, JSON.stringify(own)); } catch (e) {} markDirty(); }
+function saveOwn() { STORE.set(OWN_KEY, JSON.stringify(own)); markDirty(); }
 const lab = ch => (S.labels === 'funk' ? ch.func : ch.roman).replace(/ \(picardische Terz\)/, '');
 const capName = s => s[0].toUpperCase() + s.slice(1);
 function reanalyze() {
@@ -1063,7 +1087,7 @@ function clearChordMarks() {
   chordTimers.forEach(clearTimeout); chordTimers = [];
   $$('#score g.chordnote').forEach(el => el.classList.remove('chordnote', 'on'));
 }
-function toggleBeatExplain(i, silent) { // erneutes Tippen spielt den Akkord noch einmal; schließen über ×
+function toggleBeatExplain(i, silent) { hook('explain', i, silent); // erneutes Tippen spielt den Akkord noch einmal; schließen über ×
   const box = $('#beatExp'); if (!box) return;
   $$('#infoBody [data-act^="beat"]').forEach(b => b.classList.toggle('act', +b.dataset.act.slice(4) === i));
   openBeat = i;
@@ -1126,8 +1150,8 @@ function showRangeInfo() {
   const keys = bs.map(x => keyName(x.key)).filter((k, i, arr) => i === 0 || k !== arr[i - 1]).join(' → ');
   const pulsing = Date.now() < markUntil;
   const span = single ? `Takt ${mLabel(a)}` : `Takte ${mLabel(a)}–${mLabel(b)}`;
-  let h = `<div class="lbl">${sec ? 'Übe-Abschnitt · ' + span : single ? `Takt ${mLabel(a)} von ${mLabel(model.measures)}` : `${span} · ${b - a + 1} Takte markiert`}</div>`;
-  h += sec ? `<div class="sechead"><h4>${keys}</h4><input class="secname" id="secName" value="${sec.name.replace(/"/g, '&quot;')}" maxlength="60" enterkeyhint="done" title="Name des Übe-Abschnitts"></div>` + sectionHTML(sec) : `<h4>${keys}</h4>`;
+  let h = `<div class="lbl">${sec ? (PROBE ? 'Beschriftung · ' : 'Übe-Abschnitt · ') + span : single ? `Takt ${mLabel(a)} von ${mLabel(model.measures)}` : `${span} · ${b - a + 1} Takte markiert`}</div>`;
+  h += sec ? `<div class="sechead"><h4>${keys}</h4><input class="secname" id="secName" value="${sec.name.replace(/"/g, '&quot;')}" maxlength="60" enterkeyhint="done" title="${PROBE ? 'Name der Beschriftung' : 'Name des Übe-Abschnitts'}"${secLocked(sec) ? ' readonly' : ''}></div>` + sectionHTML(sec) : `<h4>${keys}</h4>`;
   const bi = x => harmony.beats.indexOf(x);
   h += `<div class="beatexp" id="beatExp"></div>`;
   // Aktueller Takt groß, die übrigen markierten Takte links/rechts klein
@@ -1141,7 +1165,7 @@ function showRangeInfo() {
   if (single && pulsing) h += `<div class="small" style="margin-top:6px">Markiermodus: Tippe jetzt auf einen anderen Takt, um bis dorthin zu markieren.</div>`;
   h += hearControls();
   const running = sec && practice && practice.id === sec.id;
-  h += `<div class="btns">${sec ? `<button data-act="timer" class="${running ? 'timerOn' : ''}">${running ? IC.stop + 'Üben beenden' : IC.timer + 'Üben starten'}</button>` : ''}${playBtn(single ? 'Takt spielen' : 'Abschnitt spielen')}<button data-act="loop">${loopOn ? IC.loop + 'Schleife aus' : IC.loop + 'Schleife'}</button><button data-act="from" title="Spielt ab diesem Takt bis zum Ende des Stücks">ab hier bis Schluss</button>${sec ? `<button data-act="del">${confirmDel === sec.id ? 'Wirklich löschen?' : 'Abschnitt löschen'}</button>` : '<button data-act="addsec">＋ Übe-Abschnitt</button>'}</div>`;
+ h += `<div class="btns">${sec && !PROBE ? `<button data-act="timer" class="${running ? 'timerOn' : ''}">${running ? IC.stop + 'Üben beenden' : IC.timer + 'Üben starten'}</button>` : ''}${playBtn(single ? 'Takt spielen' : 'Abschnitt spielen')}<button data-act="loop">${loopOn ? IC.loop + 'Schleife aus' : IC.loop + 'Schleife'}</button><button data-act="from" title="Spielt ab diesem Takt bis zum Ende des Stücks">ab hier bis Schluss</button>${sec ? (secLocked(sec) ? '' : `<button data-act="del">${confirmDel === sec.id ? 'Wirklich löschen?' : (PROBE ? 'Beschriftung löschen' : 'Abschnitt löschen')}</button>`) : (PROBE && S.canLabel === false ? '' : `<button data-act="addsec">${PROBE ? '＋ Beschriften' : '＋ Übe-Abschnitt'}</button>`)}</div>`;
   openInfo(h, act => {
     if (ownAct(act)) return;
     if (sec && sectionAct(sec, act)) return;
@@ -1150,12 +1174,12 @@ function showRangeInfo() {
     if (act === 'from') { loopOn = false; startPlayback((a - 1) * MEASURE); }
     if (act === 'clear') { clearSelection(); }
     if (act.startsWith('hear')) { setHear(+act.slice(4)); showRangeInfo(); }
-    if (act === 'addsec') { endMarkMode(); markSelection(); addSection(a, b); showRangeInfo(); }
+    if (act === 'addsec') { endMarkMode(); markSelection(); addSection(a, b); showRangeInfo(); if (PROBE) { const inp = $('#secName'); if (inp) { inp.focus(); inp.select(); } } }
     if (act.startsWith('beat')) { toggleBeatExplain(+act.slice(4)); if (!S.explain) { S.explain = true; save(); syncExp(); } }
   });
   infoMode = 'range';
   if (sec) { const inp = $('#secName');
-    inp.addEventListener('change', () => { sec.name = inp.value.trim() || sec.name; saveSections(); drawSections(); renderSecList(); });
+    inp.addEventListener('change', () => { if (secLocked(sec)) return; sec.name = inp.value.trim() || sec.name; saveSections(); drawSections(); renderSecList(); hook('label', sec); });
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); }); }
   syncExp(); followBeat();
   const l = $('#infoBody .harmstrip .side.l'); if (l) l.scrollLeft = l.scrollWidth;
@@ -1207,8 +1231,8 @@ function clearSelection() { endMarkMode(); selRange = null; selNote = null; loop
 
 // ---------- Sicherung (Export / Import) ----------
 let meta = { changes: 0, lastExport: null };
-try { Object.assign(meta, JSON.parse(localStorage.getItem('bach.meta') || '{}')); } catch (e) {}
-const saveMeta = () => { try { localStorage.setItem('bach.meta', JSON.stringify(meta)); } catch (e) {} };
+try { Object.assign(meta, JSON.parse(STORE.get('bach.meta') || '{}')); } catch (e) {}
+const saveMeta = () => { STORE.set('bach.meta', JSON.stringify(meta)); };
 function markDirty() { meta.changes++; saveMeta(); syncDirty(); }
 function syncDirty() { $$('.dirtyable').forEach(b => b.classList.toggle('dirty', meta.changes > 0)); }
 const fmtDT = ts => { const d = new Date(ts); return `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}, ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} Uhr`; };
@@ -1218,13 +1242,13 @@ function backupStatus() {
 }
 function collectData() {
   const pieces = {};
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i); if (!k || !k.startsWith('bach.sections.')) continue;
-    try { pieces[k.slice('bach.sections.'.length)] = { sections: JSON.parse(localStorage.getItem(k)) }; } catch (e) {}
+  for (const k of STORE.keys()) {
+    if (!k || !k.startsWith('bach.sections.')) continue;
+    try { pieces[k.slice('bach.sections.'.length)] = { sections: JSON.parse(STORE.get(k)) }; } catch (e) {}
   }
-  for (let i = 0; i < localStorage.length; i++) {   // eigene Harmonie-Deutungen
-    const k = localStorage.key(i); if (!k || !k.startsWith('bach.harm.')) continue;
-    try { const id = k.slice('bach.harm.'.length), h = JSON.parse(localStorage.getItem(k)); if (Object.keys(h.keys || {}).length || Object.keys(h.beats || {}).length) (pieces[id] = pieces[id] || { sections: [] }).harm = h; } catch (e) {}
+  for (const k of STORE.keys()) {   // eigene Harmonie-Deutungen
+    if (!k || !k.startsWith('bach.harm.')) continue;
+    try { const id = k.slice('bach.harm.'.length), h = JSON.parse(STORE.get(k)); if (Object.keys(h.keys || {}).length || Object.keys(h.beats || {}).length) (pieces[id] = pieces[id] || { sections: [] }).harm = h; } catch (e) {}
   }
   return { app: 'bach-notenbuecher', version: 1, exported: new Date().toISOString(), settings: S, pieces };
 }
@@ -1253,9 +1277,9 @@ function importFile(file) {
 }
 function applyImport() {
   const d = pendingImport; pendingImport = null;
-  Object.entries(d.pieces).forEach(([k, v]) => { try { localStorage.setItem('bach.sections.' + k, JSON.stringify(v.sections || [])); } catch (e) {} });
-  Object.entries(d.pieces).forEach(([k, v]) => { try { if (v.harm) localStorage.setItem('bach.harm.' + k, JSON.stringify(v.harm)); else localStorage.removeItem('bach.harm.' + k); } catch (e) {} });
-  try { sections = JSON.parse(localStorage.getItem(SEC_KEY) || '[]'); } catch (e) {}
+  Object.entries(d.pieces).forEach(([k, v]) => { STORE.set('bach.sections.' + k, JSON.stringify(v.sections || [])); });
+  Object.entries(d.pieces).forEach(([k, v]) => { if (v.harm) STORE.set('bach.harm.' + k, JSON.stringify(v.harm)); else STORE.del('bach.harm.' + k); });
+  try { sections = JSON.parse(STORE.get(SEC_KEY) || '[]'); } catch (e) {}
   if (model && piece) { loadOwn(piece.id); harmony = analyzeHarmony(model, own); }
   meta.changes = 0; meta.lastExport = Date.parse(d.exported) || Date.now(); saveMeta(); syncDirty();
   if (rendered) rerender(); renderSecList(); toast('Sicherung eingespielt'); showBackup();
@@ -1288,17 +1312,19 @@ let sections = [];
 function loadSections(id) {
   if (practice) stopPractice();
   SEC_KEY = 'bach.sections.' + id; sections = [];
-  try { sections = JSON.parse(localStorage.getItem(SEC_KEY) || '[]'); } catch (e) {}
-  const lbl = $('#secPanel .lbl'); if (lbl) lbl.textContent = 'Übe-Abschnitte · ' + ((catalog.find(c => c.id === id) || {}).title || id);
+  try { sections = JSON.parse(STORE.get(SEC_KEY) || '[]'); } catch (e) {}
+  const lbl = $('#secPanel .lbl'); if (lbl) lbl.textContent = (PROBE ? 'Beschriftungen · ' : 'Übe-Abschnitte · ') + ((catalog.find(c => c.id === id) || {}).title || id);
 }
-const saveSections = () => { try { localStorage.setItem(SEC_KEY, JSON.stringify(sections)); } catch (e) { toast('Speichern nicht möglich'); } markDirty(); };
+const saveSections = () => { if (!STORE.set(SEC_KEY, JSON.stringify(sections))) toast('Speichern nicht möglich'); markDirty(); };
 let practice = null, practiceTick = null, secHits = [], confirmDel = null;
 const fmtTime = sec => { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s2 = sec % 60;
   return h ? `${h} h ${m} min` : m ? `${m}:${String(s2).padStart(2, '0')} min` : `${s2} s`; };
 const fmtDate = ts => { const d = new Date(ts); return `${d.getDate()}.${d.getMonth() + 1}.`; };
 function addSection(a, b) {
   const sec = { id: 's' + Date.now().toString(36), a, b, name: a === b ? `Takt ${mLabel(a)}` : `Takte ${mLabel(a)}–${mLabel(b)}`, rating: 0, total: 0, sessions: [], created: Date.now() };
+  if (PROBE) { sec.name = 'Neue Beschriftung'; sec.src = 'eigen'; sec.c = (sections.length + 1) % LABEL_COLORS.length; }
   sections.push(sec); sections.sort((x, y) => x.a - y.a || x.b - y.b); saveSections(); if (sections.length === 1) rerender(); else drawSections();
+  hook('label', sec);
   return sec;
 }
 function selectSection(sec) {
@@ -1311,7 +1337,13 @@ function showSection(sec) {
   if (!selRange || selRange.a !== sec.a || selRange.b !== sec.b) selRange = { a: sec.a, b: sec.b };
   showRangeInfo();
 }
+// Inspector Music: Abschnitte sind Beschriftungen (Farbe wählbar, Vorgaben des Lernpfads gesperrt)
+const LABEL_COLORS = ['#2d4f86', '#b4570f', '#2f6b4f', '#7a3e8f', '#9b2d2a', '#5d6b12', '#1f6f7a', '#6b5843'];
+const secColor = sec => PROBE ? LABEL_COLORS[(sec.c || 0) % LABEL_COLORS.length] : RATINGS[sec.rating].c;
+const secLocked = sec => PROBE && sec.src === 'vorlage';
 function sectionHTML(sec) {
+  if (PROBE) return secLocked(sec) ? '<div class="small">Diese Beschriftung kommt aus dem Lernpfad.</div>' :
+    `<div class="row"><span class="k">Farbe</span></div><div class="rate">${LABEL_COLORS.map((c, i) => `<button data-act="col${i}" class="colbtn${(sec.c || 0) === i ? ' act' : ''}" style="--rc:${c};background:${c}" title="Farbe ${i + 1}">${(sec.c || 0) === i ? '✓' : ''}</button>`).join('')}</div>`;
   const last = sec.sessions.slice(-3).reverse();
   return `<div class="row"><span class="k">Wie klappt’s?</span></div>
     <div class="rate">${RATINGS.map((r, i) => `<button data-act="rate${i}" class="${sec.rating === i ? 'act' : ''}" style="--rc:${r.c}">${r.name}</button>`).join('')}</div>
@@ -1320,6 +1352,8 @@ function sectionHTML(sec) {
 }
 function sectionAct(sec, act) {
   const running = practice && practice.id === sec.id;
+  if (PROBE && act.startsWith('col') && !secLocked(sec)) { sec.c = +act.slice(3); saveSections(); drawSections(); renderSecList(); showRangeInfo(); hook('label', sec); return true; }
+  if (PROBE && act === 'del' && secLocked(sec)) return true;
   if (act.startsWith('rate')) { sec.rating = +act.slice(4); saveSections(); drawSections(); renderSecList(); showRangeInfo(); return true; }
   if (act === 'timer') { if (running) stopPractice(); else startPractice(sec); showRangeInfo(); return true; }
   if (act === 'del') {
@@ -1362,7 +1396,7 @@ function drawSections() {
     laneEnd[l] = sec.b; lanes[sec.id] = l;
   });
   sections.forEach(sec => {
-    const lane = lanes[sec.id], col = RATINGS[sec.rating].c;
+    const lane = lanes[sec.id], col = secColor(sec);
     let cur = null, first = true;
     const flush = () => {
       if (!cur) return;
@@ -1388,7 +1422,8 @@ function drawSections() {
 // Liste aller Abschnitte
 function renderSecList() {
   const el = $('#secList'); if (!el) return;
-  if (!sections.length) { el.innerHTML = '<div class="small">Noch keine Abschnitte. Takt antippen, innerhalb von 2 s einen zweiten Takt antippen, dann „＋ Übe-Abschnitt“.</div>'; return; }
+  if (!sections.length) { el.innerHTML = PROBE ? '<div class="small">Noch keine Beschriftungen. Tippe einen Takt an, dann innerhalb von 2 s einen zweiten Takt, dann „＋ Beschriften“.</div>' : '<div class="small">Noch keine Abschnitte. Takt antippen, innerhalb von 2 s einen zweiten Takt antippen, dann „＋ Übe-Abschnitt“.</div>'; return; }
+  if (PROBE) { el.innerHTML = sections.map(sec => `<button class="secitem" data-id="${sec.id}"><span class="dot" style="background:${secColor(sec)}"></span><span class="nm">${esc(sec.name)}<br><i>T. ${mLabel(sec.a)}${sec.b !== sec.a ? '–' + mLabel(sec.b) : ''}${secLocked(sec) ? ' · aus dem Lernpfad' : ''}</i></span></button>`).join(''); return; }
   const total = sections.reduce((x, y) => x + y.total, 0);
   el.innerHTML = sections.map(sec => `<button class="secitem" data-id="${sec.id}">
       <span class="dot" style="background:${RATINGS[sec.rating].c}"></span>
@@ -1584,8 +1619,8 @@ const audio = {
     let buf = this.irCache[room];
     if (!buf) {
       try { // gemessene Impulsantwort im Repo (ir/zimmer.wav …) hat Vorrang
-        const r = await fetch('ir/' + room + '.wav');
-        if (r.ok) { const ab = await r.arrayBuffer(); buf = await new Promise((res, rej) => ctx.decodeAudioData(ab, res, rej)).catch(() => null); }
+        const ab = await DATA.ir(room);
+        if (ab) buf = await new Promise((res, rej) => ctx.decodeAudioData(ab, res, rej)).catch(() => null);
       } catch (e) {}
       if (!buf) buf = buildIR(ctx, P);
       this.irCache[room] = buf;
@@ -1613,7 +1648,7 @@ const audio = {
     const base = S.sampleBase.endsWith('/') ? S.sampleBase : S.sampleBase + '/';
     const list = this.sampleList(); let done = 0;
     toast('Flügel wird geladen …', 1500);
-    this.loading = Promise.all(list.map(s => fetch(base + s.file).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    this.loading = Promise.all(list.map(s => DATA.sample(base, s.file)
       .then(ab => new Promise((res, rej) => this.ctx.decodeAudioData(ab, res, rej)))
       .then(buf => { this.buffers[s.midi] = buf; done++; })))
       .then(() => { toast('Konzertflügel bereit'); })
@@ -1677,7 +1712,7 @@ function startPlayback(from, until) {
     if (from < loopStart || from >= loopEnd) from = loopStart;
   }
   snapSelToPlayhead(from);
-  pl = { t0Tick: from, t0Time: audio.now() + 0.08, prev: null, idx: playable.findIndex(n => n.onset >= from),
+  pl = { from, t0Tick: from, t0Time: audio.now() + 0.08, prev: null, idx: playable.findIndex(n => n.onset >= from),
     end: until || (loopOn ? loopEnd : TOTAL), loopStart };
   if (pl.idx < 0) pl.idx = playable.length;
   playing = true; setPlayIcon();
@@ -1766,8 +1801,9 @@ function schedule() {
       pl.prev = { t0Tick: pl.t0Tick, t0Time: pl.t0Time };
       pl.t0Time = pl.t0Time + (pl.end - pl.t0Tick) * s; pl.t0Tick = pl.loopStart;
       pl.idx = playable.findIndex(n => n.onset >= pl.loopStart);
+      hook('played', pl.from, pl.end); pl.from = pl.loopStart;
     } else if (now > pl.t0Time + (pl.end - pl.t0Tick) * s + 0.2) {
-      playhead = Math.min(pl.end, TOTAL - 0.01); stopPlayback(); updateCursor();
+      playhead = Math.min(pl.end, TOTAL - 0.01); stopPlayback(); updateCursor(); hook('played', pl.from, pl.end);
     }
   }
 }
@@ -1917,7 +1953,7 @@ let aboutFor = null;
 async function loadAbout(id, meta) {
   aboutFor = id;
   let d = null;
-  try { const r = await fetch('pieces/notes/' + id + '.json'); if (r.ok) d = await r.json(); } catch (e) {}
+  d = await DATA.notes(id);
   if (aboutFor !== id) return;
   $('#aboutBtn').style.display = d ? '' : 'none';
   if (!d) return;
@@ -1925,7 +1961,7 @@ async function loadAbout(id, meta) {
   const fmt = t => t.replace(/(\(?)\{T(\d+)(?:-(\d+))?\}([),:;.]*)/g, (_, o, a, b, c) => `<span class="nw">${o}${mref(+a, b ? +b : +a)}${c}</span>`);
   $('#aboutBody').innerHTML = `<h3>${meta.title || ''}</h3><div class="sub">${[meta.keyName, meta.bwv ? 'BWV ' + meta.bwv : ''].filter(Boolean).join(' · ')}</div>` +
     d.sections.map(s => `<h4>${s.h}</h4>` + s.p.map(p => `<p>${fmt(p)}</p>`).join('')).join('') +
-    (d.sources && d.sources.length ? `<div class="src">Quellen: ${d.sources.map(s => `<a href="${s.u}" target="_blank" rel="noopener">${s.t}</a>`).join(' · ')}</div>` : '');
+    (d.sources && d.sources.length ? `<div class="src">Quellen: ${d.sources.map(srcLink).join(' · ')}</div>` : '');
 }
 $('#aboutBtn').onclick = () => { $('#info').classList.remove('show'); $('#secPanel').classList.remove('show'); $('#viewPanel').classList.remove('show'); $('#aboutPanel').classList.toggle('show'); $('#aboutPanel').scrollTop = 0; };
 $('#aboutX').onclick = () => $('#aboutPanel').classList.remove('show');
@@ -1960,6 +1996,7 @@ $('#zoomIn').onclick = () => { S.zoom = Math.min(1.6, +(S.zoom + 0.1).toFixed(2)
 $('#zoomOut').onclick = () => { S.zoom = Math.max(0.6, +(S.zoom - 0.1).toFixed(2)); save(); rerender(); };
 $('#sampleBase').onchange = () => { S.sampleBase = $('#sampleBase').value.trim() || DEFAULTS.sampleBase; save(); audio.buffers = {}; audio.loading = null; if (audio.ctx && S.instr === 'grand') audio.loadSamples(); };
 // ---------- Offline: Service Worker ----------
+/*<web>*/
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const first = !navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(reg => {
@@ -1968,6 +2005,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     sw.addEventListener('statechange', () => { if (sw.state === 'activated') toast('Alles gespeichert – die App funktioniert jetzt auch offline', 3500); });
   }).catch(e => console.warn('Service Worker', e));
 }
+/*</web>*/
 function rerender() { if (rendered && tk) render(); }
 let rz = null;
 window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(rerender, 250); });

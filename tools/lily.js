@@ -86,11 +86,11 @@ function fromDeutsch(s) {
 }
 // \tag midi {…} weglassen (nur für die MIDI-Ausgabe), \tag layout {…} behalten
 function stripTags(s) {
-  s = s.replace(/\\(?:keepWithTag|removeWithTag)\s+#?'?\w+/g, ' ');
+  s = s.replace(/\\keepWithTag\s+#?'?(\w+)/g, ' \\keepTag:$1 ').replace(/\\removeWithTag\s+#?'?\w+/g, ' ');
   let m; const re = /\\tag\s+#?'?(\w+)\s*/g;
   while ((m = re.exec(s))) {
     let j = m.index + m[0].length;
-    if (m[1] !== 'midi') { s = s.slice(0, m.index) + ' ' + s.slice(j); re.lastIndex = m.index; continue; }
+    if (m[1] !== 'midi') { s = s.slice(0, m.index) + ' \\tagged:' + m[1] + ' ' + s.slice(j); re.lastIndex = m.index + 10; continue; }
     if (s[j] === '{') j = balanced(s, j); else if (s.startsWith('<<', j)) { let d = 0; for (; j < s.length; j++) { if (s.startsWith('<<', j)) { d++; j++; } else if (s.startsWith('>>', j)) { d--; j++; if (!d) { j++; break; } } } }
     else { while (j < s.length && !/\s/.test(s[j])) j++; }
     s = s.slice(0, m.index) + ' ' + s.slice(j); re.lastIndex = m.index;
@@ -115,20 +115,25 @@ function clean(s) {
   s = removeBlock(s, /\\midi\s*\{/g);
   s = removeBlock(s, /\\markup(?:\s*\\override\s*#'\([^)]*\))*\s*\{/g);
   s = s.replace(/\\version\s+"[^"]*"/g, ' ');
-  s = s.replace(/\\(?:once\s*\\)?(?:override|revert)\s+[A-Za-z.-]+(?:\s*#'[\w-]+)?(?:\s*\.\s*[\w-]+)*(?:\s*=(?:\s*-?\d+(?:\.\d+)?(?=\s))?)?/g, ' ');   // Overrides: Eigenschaft weg, Wert fällt mit Scheme
-  s = s.replace(/\\set\s+[A-Za-z.-]+\s*=\s*(?:"[^"]*"|\\\w+)?/g, ' ');
-  s = s.replace(/\\scaleDurations\s*#'\(\s*(\d+)\s*\.\s*(\d+)\s*\)/g, ' \\times $1/$2 ');   // z. B. 18/16 gegen 3/4 (Var. 26)
+  s = s.replace(/\\(?:once\s*\\)?(?:override|revert)\s+[A-Za-z.-]+(?:\s*#'[\w-]+)*(?:\s*\.\s*[\w-]+)*(?:\s*=(?:\s*-?\d+(?:\.\d+)?(?=\s))?)?/g, ' ');   // Overrides: Eigenschaft weg, Wert fällt mit Scheme
+  s = s.replace(/\\set\s+[A-Za-z.-]+\s*=\s*(?:"[^"]*"|\\(?!new\b|context\b)\w+)?/g, ' ');
+  s = s.replace(/\\scaleDurations\s*#'\s*\(\s*(\d+)\s*\.\s*(\d+)\s*\)/g, ' \\times $1/$2 ');   // z. B. 18/16 gegen 3/4 (Var. 26)
   s = stripTags(s);
+  s = s.replace(/\\tupletSpan\s+\d+\.*/g, ' ').replace(/\\overrideProperty\s+\S+/g, ' ');
+  s = s.replace(/\\(?:once\s*)?\\?set\s+[A-Za-z.]*(?:de)?crescendo(?:Spanner|Text)\s*=\s*(?:#?'?\w+|"[^"]*")?/g, ' ');
   for (let k = 0; k < 3; k++) s = s.replace(/\\after\s+\d+\.*\s+[-^_]?(?:\\[<>!]|\\[A-Za-z]+|\S+)/g, ' ');   // \after 16 \<  (Nachschlag-Dynamik)
   s = s.replace(/\\[<>!](?![<>])/g, ' ');                                   // Crescendo-/Decrescendo-Gabeln
   s = s.replace(/([a-gsr\d.',>])-(?=\s|$)/g, '$1').replace(/\s-\s/g, ' ');     // Richtungs-Strich ohne Inhalt
   s = s.replace(/\\tweak\s+[\w.-]+\s+(?:#'\([^)]*\)|#?'?[-\w.]+)/g, ' ');   // \tweak Eigenschaft Wert
   s = s.replace(/\\(?:omit|hide|undo)\s+[A-Za-z.]+/g, ' ');
   s = s.replace(/\*(\d+)(?:\/(\d+))?\s*\*\s*(\d+)(?:\/(\d+))?/g, (_, a, b, c, d) => '*' + (+a * +c) + '/' + ((+b || 1) * (+d || 1)));   // s1*9/8 * 8
+  s = s.replace(/([a-z',!?>\d.])--(?=[\s\d^_\\(\)~\[\]>-])/g, '$1');   // Tenuto
   s = stripScheme(s);
+  s = s.replace(/(?<![\w\\\/])(?:[-^_]\s*\d+(?![\d\/]))+/g, ' ');
+  s = s.replace(/\b[\w.]*crescendo(?:Spanner|Text)\s*=\s*/g, ' ');   // Fingersätze: c4-2, a^5, -3 (auch abgesetzt)
   s = s.replace(/\\barNumberCheck\s+#?\d+/g, " ");
   s = s.replace(/\\(?:once\s*\\)?(?:override|revert)\s+[A-Za-z.]+\s*(?:#'[\w-]+)?(?:\s*\.\s*[\w-]+)*\s*(?:=\s*(?:#'\([^)]*\)|#'?[\w-]+(?:\s*\.\s*[\w-]+)*|#"[^"]*"|##[tf]|#-?[\d.]+|#\([^)]*\)|#[\w-]+))?/g, ' ');
-  s = s.replace(/\\set\s+[A-Za-z.]+\s*=\s*(?:#'\([^)]*\)|#'?[\w-]+|#"[^"]*"|##[tf]|#-?[\d.]+|#\([^)]*\)|"[^"]*"|\\[\w]+)/g, ' ');
+  s = s.replace(/\\set\s+[A-Za-z.]+\s*=\s*(?:#'\([^)]*\)|#'?[\w-]+|#"[^"]*"|##[tf]|#-?[\d.]+|#\([^)]*\)|"[^"]*"|\\(?!new\b|context\b)\w+)/g, ' ');
   s = s.replace(/\\unset\s+[A-Za-z.]+/g, ' ');
   s = s.replace(/\\clef\s+"?([\w^_]+)"?/g, ' \\clef:$1 ');
   s = s.replace(/\\bar\s+"[^"]*"/g, ' ');
@@ -136,6 +141,8 @@ function clean(s) {
   s = s.replace(/\\tempo\s+(?:"[^"]*"\s*)?(?:\d+\.?\s*=\s*\d+)?/g, ' ');
   s = s.replace(/\\change\s+Staff\s*=\s*"?(\w+)"?/g, ' \\change:$1 ');
   s = s.replace(/\\context\s+Voice\s*=\s*"?\w+"?/g, ' ');
+  s = s.replace(/\\with\s*\{[^{}]*\}/g, ' ');
+  s = s.replace(/\\new\s+Voice(?:\s*=\s*"?\w+"?)?(?=\s*\{)/g, ' \\nvoice ');
   s = s.replace(/\\new\s+Voice(?:\s*=\s*"?\w+"?)?/g, ' ');
   s = s.replace(/[-^_]"[^"]*"/g, ' ');                 // Text-Anmerkungen
   s = s.replace(/[-^_](?=\\)/g, ' ');                   // Richtung vor Artikulation
@@ -189,7 +196,18 @@ class Parser {
   }
   item(st) {
     let tk = this.toks[this.i++];
-    if (tk === '-' ) return;
+    if (tk.startsWith('\\keepTag:')) { const old = st.keep; st.keep = tk.slice(9); this.item(st); st.keep = old; return; }
+    if (tk.startsWith('\\tagged:')) {   // \tag: nur übernehmen, wenn kein \keepWithTag gilt oder der Name passt
+      if (!st.keep || st.keep === tk.slice(8)) return this.item(st);
+      const sk = st.skip, t0 = st.t, prev = st.prev; st.skip = true; this.item(st); st.skip = sk; st.t = t0; st.prev = prev; return;
+    }
+    if (tk === '-' || tk === '--') return;
+    if (tk === '\\nvoice') { const sv = st.staff; this.item(st); st.staff = sv; return; }
+    if ((tk === '\\context' || tk === '\\new') && /^(Voice|Staff|PianoStaff|GrandStaff|StaffGroup|Dynamics)$/.test(this.toks[this.i])) {   // \new Voice = "x" mitten in der Musik
+      this.i++; if (this.toks[this.i] === '=') this.i += 2; else if (/^=/.test(this.toks[this.i] || '')) this.i++;
+      if (this.toks[this.i] === '\\with') { this.i++; if (this.toks[this.i] === '{') { let d = 0; do { if (this.toks[this.i] === '{') d++; if (this.toks[this.i] === '}') d--; this.i++; } while (d > 0 && this.i < this.toks.length); } }
+      const sv = st.staff; this.item(st); st.staff = sv; return;
+    }
     if (tk.length > 1 && tk.endsWith('-') && !tk.startsWith('\\')) tk = tk.slice(0, -1);   // s-\markup …
     if (tk === '{') return this.seq(st, '}');
     if (tk === '<<') return this.simul(st);
@@ -394,8 +412,8 @@ class Parser {
       if (this.toks[this.i] === '\\\\') { this.i++; continue; }
       st.t = start; if (branch === 0) st.prev = prev0;   // relativ: in Eingabe-Reihenfolge, Zweig für Zweig (wie LilyPond)
       st.voice = branch === 0 ? saveVoice : saveVoice + '.' + branch;
-      const before = this.ev.length;
-      this.item(st);
+      const before = this.ev.length, sv0 = st.staff;
+      this.item(st); if (branch > 0) st.staff = sv0;
       if (branch === 0 && this.ev.length === before) { maxT = Math.max(maxT, st.t); continue; }   // z. B. \global: keine eigene Stimme
       if (branch === 0) { firstPrev = st.prev; firstLast = st.last; }
       maxT = Math.max(maxT, st.t); branch++;
@@ -431,7 +449,7 @@ function parseLily(src, opts = {}) {
     const back = () => { re.lastIndex = m.index + m[0].trimEnd().length; };   // Zeilenumbruch nicht verschlucken
     if (b < 0) { back(); continue; }
     const between = s.slice(i, b);
-    if (!/^\s*(\\relative(?:\s+[a-g](?:isis|eses|is|es|s)?[',]*)?\s*|\\transpose[^{]*|\\new\s+(?:Piano|Grand)Staff\s*)?$/.test(between) && !/^\s*$/.test(between)) { back(); continue; }
+    if (!/^\s*(?:\\nvoice\s*)?(?:\\(?:context|new)\s+(?:Staff|Voice)(?:\s*=\s*"?\w+"?)?\s*)?(\\relative(?:\s+[a-g](?:isis|eses|is|es|s)?[',]*)?\s*|\\transpose[^{]*|\\new\s+(?:Piano|Grand)Staff\s*)?$/.test(between) && !/^\s*$/.test(between)) { back(); continue; }
     j = balanced(s, b);
     vars[m[1]] = s.slice(i, j);
     re.lastIndex = j;
@@ -453,13 +471,16 @@ function parseLily(src, opts = {}) {
     const ki = /\\key\s+([a-g]\w*)\s+\\(major|minor)/.exec(seg); if (ki && !ctx.key) ctx.key = parseKey(ki[1], ki[2]);
     const ci0 = /\\clef:(\w+)/.exec(seg);
     // Noten direkt im Score (ohne Variable): den Block des Systems selbst als Stimme lesen
-    if (![...seg.matchAll(/\\([A-Za-z]+)/g)].some(x => vars[x[1]] != null && /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(vars[x[1]]))) {
+    const structured = /\\(?:repeat|transpose|keepTag:)/.test(seg) && !/\\(?:new|context)\s+Voice/.test(seg);
+    if (structured || ![...seg.matchAll(/\\([A-Za-z]+)/g)].some(x => vars[x[1]] != null && /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(vars[x[1]]))) {
       let j = 0; while (j < seg.length && /\s/.test(seg[j])) j++;
       if (seg.startsWith('\\with', j)) { const w = seg.indexOf('{', j); j = balanced(seg, w); while (/\s/.test(seg[j])) j++; }
       let body = null;
-      if (seg[j] === '{') body = seg.slice(j, balanced(seg, j));
+      const rel = /^\\relative(?:\s+[a-g](?:isis|eses|is|es|s)?[',]*)?\s*(?=\{)/.exec(seg.slice(j));   // \new Staff \relative c { … }
+      if (rel) body = seg.slice(j, balanced(seg, j + rel[0].length));
+      else if (seg[j] === '{') body = seg.slice(j, balanced(seg, j));
       else if (seg.startsWith('<<', j)) { let d = 0, k = j; for (; k < seg.length; k++) { if (seg.startsWith('<<', k)) { d++; k++; } else if (seg.startsWith('>>', k)) { d--; k++; if (!d) { k++; break; } } } body = seg.slice(j, k); }
-      if (body && /[a-g]\d|[a-g][',]/.test(body)) { const vn = 'zzStaff' + String.fromCharCode(65 + k); vars[vn] = body; seg = seg.replace(body, ' \\' + vn + ' '); }
+      if (body && (structured || /[a-g]\d|[a-g][',]/.test(body))) { const vn = 'zzStaff' + String.fromCharCode(65 + k); vars[vn] = body; seg = seg.replace(body, ' \\' + vn + ' '); }
     }
     let refs = [...seg.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(n => vars[n] != null);
     // zusammengesetzte Variablen (<< \a \\ \b >>) in ihre Stimmen auflösen
@@ -467,7 +488,7 @@ function parseLily(src, opts = {}) {
     const isMus = t => /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(t.replace(/\\[A-Za-z]+/g, ' '));
     const flat = (n, depth) => {
       const body = vars[n];
-      if (depth > 4 || isMus(body)) return [n];
+      if (depth > 4 || isMus(body) || (structured && /^zzStaff/.test(n))) return [n];
       const inner = [...body.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(x => vars[x] != null);
       const sub = inner.flatMap(x => flat(x, depth + 1));
       if (!sub.some(x => isMus(vars[x]))) return [n];
@@ -479,7 +500,7 @@ function parseLily(src, opts = {}) {
     const ci = ci0 || ciVar;
     refs.forEach(n => {
       const body = vars[n];
-      const isMusic = /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(body);
+      const isMusic = /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(body) || (structured && /^zzStaff/.test(n));
       if (!isMusic) { const save = ctx.events.length; try { parser.parseVoiceVar(n, 'g', k + 1, ctx); } catch (e) { /* Dynamik/Layout-Spur: Fehler egal */ } ctx.events.length = save; return; }
       const vid = String(voices.length + 1);
       if (ci && !voices.some(v => v.staff === k + 1)) ctx.clefs.push({ voice: vid, staff: k + 1, t: -1, clef: ci[1] });
@@ -502,6 +523,10 @@ const CLEFS = { treble: ['G', 2], violin: ['G', 2], G: ['G', 2], bass: ['F', 4],
 // opts: alt ('first' = erste statt letzte Klammer), from/to (Ausschnitt in Ticks), time (andere Taktart, z. B. Var. 16)
 function buildPiece(src, meta, opts = {}) {
   const { ctx, voices, staffCount } = parseLily(src, opts);
+  return finishPiece(ctx, voices, staffCount, meta, opts);
+}
+// Gemeinsamer Abschluss (auch für den MusicXML-Import): Ausschnitt, Auftakt, Taktgrenzen, Haltebögen, kompaktes Format
+function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
   if (opts.time) ctx.time = opts.time;
   if (opts.from != null || opts.to != null) {
     const a = opts.from || 0, b = opts.to == null ? Infinity : opts.to;
@@ -584,4 +609,5 @@ function ticksToDur(t) {
   }
   return [4, 0];
 }
-module.exports = { parseLily, buildPiece, TPW };
+if (typeof module !== 'undefined' && module.exports) module.exports = { parseLily, buildPiece, finishPiece, TPW };
+else if (typeof window !== 'undefined') window.LILY = { parseLily, buildPiece, finishPiece, TPW };

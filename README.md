@@ -34,3 +34,17 @@ node tools/build.js          # src/ -> index.html
 - Anpassungen: Bei Wiederholungen mit 1./2. Klammer (Variatio 2) wird nur die 2. Klammer dargestellt. Sinfonia 15 – Schlussnote auf die 9/16-Taktlänge gebracht.
 - Notensatz: [Verovio](https://www.verovio.org) (LGPL), zur Laufzeit geladen
 - Flügel-Samples: Salamander Grand Piano von Alexander Holm, CC-BY 3.0 (standardmäßig über tonejs.github.io geladen; Quelle in „Ansicht“ änderbar)
+
+## Inspector Music (Probe-App)
+
+`inspector/app.html` ist eine Variante für die Lernplattform probe/PathFinder: **eine** HTML-Datei ohne Nachladen (Notensatz, Flügel-Samples, Schrift und das Präludium C-Dur BWV 846 sind eingebettet, ca. 10 MB). Sie spricht das probe-Protokoll (Stand, Ereignisse, Vorlagen und Prüfungen) und wird vollständig über Lernpfade gesteuert:
+
+- Ansichten Stück, Quintenzirkel, Notenlesen, Harmonien bestimmen und – nur hier – **Intervalle** (hören, lesen, bauen)
+- Übe-Abschnitte werden zu **Beschriftungen** (vom Lernpfad gesetzt oder von Schülern angelegt)
+- Lernpfade bringen eigene Noten als **MusicXML** (`.musicxml`, `.mxl` als data:-URL) oder LilyPond mit; Format von Vorlagen und Prüfungen steht im Steckbrief (`tools/inspector-steckbrief.js`), der Demo-Lernpfad in `src/inspector-demo.md`
+
+```
+node tools/build-inspector.js   # src/ -> inspector/app.html (mit Selbstprüfung der probe-Regeln)
+```
+
+Gemeinsamer Code mit der Web-App; nur für Inspector: `src/probe-*.{js,html,css}`, `src/probe.js`, `src/intervals.js`, `src/musicxml.js`. Teile, die nur die Web-App braucht (Netz, Browser-Speicher, Service Worker), stehen in `/*<web>*/ … /*</web>*/` und werden beim Bau entfernt. In der eingebetteten Verovio-Engine werden ungenutzte Lade-Pfade (Netz, Konsolen-Eingabe) beim Bau abgeschaltet.

@@ -442,7 +442,7 @@ function computeAccidentals(model) {
 
 // ---------- MEI ----------
 const ACC = { '-2': 'ff', '-1': 'f', '0': 'n', '1': 's', '2': 'x' };
-function measureLabel(m) { return PIECE && PIECE.pickup ? m - 1 : m; }
+function measureLabel(m) { return (PIECE && PIECE.pickup ? m - 1 : m) + ((PIECE && PIECE.mOff) || 0); }
 function buildMEI(model, harmony, opts) {
   const P = model.piece, out = [];
   const f = P.key.fifths, ks = f > 0 ? f + 's' : f < 0 ? (-f) + 'f' : '0';
