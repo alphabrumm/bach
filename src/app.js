@@ -1123,7 +1123,7 @@ function analysisMeasure() {
 }
 function refreshAnalysis() {
   if (document.activeElement && document.activeElement.id === 'secName') return;   // Namen nicht beim Tippen überschreiben
-  if (infoMode === 'range' && selRange && infoShown() && !selNote && analysisMeasure() !== shownCur) showRangeInfo();
+  if (infoMode === 'range' && selRange && infoShown() && analysisMeasure() !== shownCur) showRangeInfo();
   followBeat();
 }
 // Aufgeklappte Stufen-Erklärung springt im Folgen-Modus zur Zählzeit des Abspielkopfs
@@ -1155,6 +1155,7 @@ function showRangeInfo() {
   const span = single ? `Takt ${mLabel(a)}` : `Takte ${mLabel(a)}–${mLabel(b)}`;
   let h = `<div class="lbl">${sec ? (PROBE ? 'Beschriftung · ' : 'Übe-Abschnitt · ') + span : single ? `Takt ${mLabel(a)} von ${mLabel(model.measures)}` : `${span} · ${b - a + 1} Takte markiert`}</div>`;
   h += sec ? `<div class="sechead"><h4>${keys}</h4><input class="secname" id="secName" value="${sec.name.replace(/"/g, '&quot;')}" maxlength="60" enterkeyhint="done" title="${PROBE ? 'Name der Beschriftung' : 'Name des Übe-Abschnitts'}"${secLocked(sec) ? ' readonly' : ''}></div>` + sectionHTML(sec) : `<h4>${keys}</h4>`;
+  if (selNote) h += noteLineHTML(selNote);
   const bi = x => harmony.beats.indexOf(x);
   const noHarm = PROBE && S.harm === false;   // Inspector Music: Lernpfad hat die Harmonien ausgeblendet
   if (noHarm) h = h.replace(`<h4>${keys}</h4>`, '<h4></h4>');
@@ -1178,6 +1179,8 @@ function showRangeInfo() {
     if (act === 'loop') { loopOn = !loopOn; if (loopOn) startPlayback((a - 1) * MEASURE); else stopPlayback(); showRangeInfo(); }
     if (act === 'from') { loopOn = false; startPlayback((a - 1) * MEASURE); }
     if (act === 'clear') { clearSelection(); }
+    if (act === 'nlx') { selNote = null; markSelection(); showRangeInfo(); return; }
+    if (act === 'nlhear' && selNote) { const n = selNote; audio.ensure(); if (n.grace) audio.note(n.midi, audio.now() + 0.02, 0.4, 0.8, n.role); else playOrnamented(n, audio.now() + 0.02, Math.min(2.5, n.playTicks * spt()) || 0.6, 0.8); return; }
     if (act.startsWith('hear')) { setHear(+act.slice(4)); showRangeInfo(); }
     if (act === 'addsec') { endMarkMode(); markSelection(); addSection(a, b); showRangeInfo(); if (PROBE) { const inp = $('#secName'); if (inp) { inp.focus(); inp.select(); } } }
     if (act.startsWith('beat')) { if (PROBE && S.explainLock) return; toggleBeatExplain(+act.slice(4)); if (!S.explain) { S.explain = true; save(); syncExp(); } }
@@ -1213,8 +1216,18 @@ function keepSelectionVisible() {
   if (bottomOnScreen > cardTop - 12) sc.scrollBy({ top: bottomOnScreen - cardTop + 24, behavior: 'smooth' });
 }
 
-function selectNote(n) { endMarkMode(); selNote = n;   // eine bestehende Takt-Markierung bleibt erhalten und springt nicht mit
-  if (!selRange) loopOn = false; playhead = n.onset; markSelection(); updateCursor(); showNoteInfo(n); }
+function selectNote(n) { endMarkMode(); selNote = n;
+  // Ist ein Bereich markiert, bestimmt er, was unten steht: Analysefenster bleibt, die Note erscheint dort als Zeile;
+  // Abspielkopf und Markierung bleiben stehen
+  if (selRange) { selHidden = false; markSelection(); showRangeInfo(); return; }
+  loopOn = false; playhead = n.onset; markSelection(); updateCursor(); showNoteInfo(n); }
+// Kompakte Angaben zu einer angetippten Note im Analysefenster
+function noteLineHTML(n) {
+  const where = n.measure < selRange.a || n.measure > selRange.b ? ' <i>(außerhalb der Markierung)</i>' : '';
+  return `<div class="noteline"><span class="vdot" style="background:${VOICE_COLORS[n.role]}"></span><b>${helmholtz(n)}</b>` +
+    `<span>Takt ${mLabel(n.measure)}, ${beatLabel(n)} · ${durName(n)} · ${VOICE_NAMES[n.role] || 'Stimme'}${where}</span>` +
+    `<button data-act="nlhear" title="Note anhören">${IC.note}</button><button data-act="nlx" title="Notenzeile schließen">×</button></div>`;
+}
 function selectMeasure(m) {
   selNote = null; selHidden = false;
   if (markAnchor != null && Date.now() < markUntil && m !== markAnchor) {
@@ -1859,14 +1872,14 @@ function snapSelToPlayhead(t) {   // bei Neupositionierung: Rechteck springt zum
   if (m >= selRange.a && m <= selRange.b) return;
   const len = selRange.b - selRange.a + 1, N = model.measures;
   selRange = { a: m, b: Math.min(N, m + len - 1) }; markSelection();
-  if (infoShown() && !selNote) showRangeInfo();
+  if (infoShown()) showRangeInfo();
 }
 function followPlayhead(t) {
   if (!S.follow || !selRange || loopOn || handleDrag) return;
   let { a, b } = selRange, moved = false;
   const len = b - a + 1, N = model.measures;
   while (b < N && t >= firstOnsetFrom(b * MEASURE)) { a = b + 1; b = Math.min(N, b + len); moved = true; }
-  if (moved) { selRange = { a, b }; markSelection(); if (infoShown() && !selNote) showRangeInfo(); }
+  if (moved) { selRange = { a, b }; markSelection(); if (infoShown()) showRangeInfo(); }
 }
 function autoScroll() {
   if (Date.now() - lastUserScroll < 2000) return;
