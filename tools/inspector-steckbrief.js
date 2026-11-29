@@ -58,33 +58,21 @@ module.exports = demo => ({
     '{ "alle": [ …Bedingungen… ] } – alle erfüllt; { "eine": [ … ] } – mindestens eine erfüllt.',
   ].join('\n'),
   pruefungBeispiel: JSON.stringify({ alle: [{ abgespielt: { von: 1, bis: 4 } }, { ereignis: 'akkord-erklaert', anzahl: 2 }] }),
-  // Design der Lernpfade: dieselben Farben, Flächen und Knöpfe wie in der App (Leinen, Notenpapier, Gold, Tinte)
+  // Design der Lernpfade: Farben der App (Notenpapier, Tinte, Leinen, Gold, Stimmfarben) – nur die festen Angaben des probe-Formats
   theme: {
-    name: 'Notenpapier',
-    beschreibung: 'Cremefarbenes Notenpapier auf dunklem Leinen, Tinte und Gold wie in den Notenbüchern der App; Akzente in den Stimmfarben Grün, Rot und Blau.',
-    schrift: { familie: "'EB Garamond', 'Iowan Old Style', 'Palatino', 'Georgia', serif", hinweis: 'Keine eigene Schrift eingebettet (die App enthält EB Garamond nur als WOFF, nicht als WOFF2) – Systemschriften mit Buchcharakter.' },
-    hell: {
-      hintergrund: '#efe4cc', flaeche: '#f5eddb', flaecheErhoeht: '#fbf6ea', text: '#2b2119', textLeise: '#6b5843',
-      akzent: '#2f6b4f', akzentText: '#ffffff', akzent2: '#9b2d2a', akzent3: '#2d4f86', gold: '#c9a45c',
-      rahmen: 'rgba(107,88,67,.35)', richtig: '#2f6b4f', falsch: '#b4570f', hinweis: '#2d4f86', schatten: '0 6px 22px rgba(43,33,25,.18)',
+    farben: {
+      hell: { hintergrund: '#efe4cc', flaeche: '#f8f2e4', schrift: '#2b2119', linien: '#c9b590', akzent1: '#5b2626', akzent2: '#2f6b4f',
+        knoepfe: '#2f6b4f', kopf: ['#2f4a3a', '#5b2626'], kopfschrift: '#f5eddb' },
+      dunkel: { hintergrund: '#2a211b', flaeche: '#3b3327', schrift: '#f5eddb', linien: '#5c4c38', akzent1: '#e6c886', akzent2: '#8cc4a4',
+        knoepfe: '#3d7a5a', kopf: ['#2f4a3a', '#4a2222'], kopfschrift: '#e6c886' },
     },
-    dunkel: {
-      hintergrund: '#2a211b', flaeche: '#3b3327', flaecheErhoeht: '#4a3f31', text: '#f5eddb', textLeise: '#cbb894',
-      akzent: '#6fae8c', akzentText: '#1c1611', akzent2: '#e08a6f', akzent3: '#8fb0e6', gold: '#e6c886',
-      rahmen: 'rgba(230,200,134,.28)', richtig: '#6fae8c', falsch: '#e0a15c', hinweis: '#8fb0e6', schatten: '0 6px 22px rgba(0,0,0,.45)',
-    },
-    station: { kopf: 'Kapitälchen mit weiter Laufweite, goldene Linie darunter (wie die Titel der Notenbücher)', flaeche: 'flaeche', rand: '1px solid rahmen', ecken: '14px', schatten: 'schatten', deko: 'oben rechts, klein (Stations-Deko)' },
-    baustein: { flaeche: 'flaecheErhoeht', rand: '1px solid rahmen', ecken: '12px', abstand: '14px 18px', appAufgabe: 'linke Leiste 4px in akzent (Grün), Kopfzeile in Kapitälchen', quiz: 'linke Leiste 4px in gold', tipp: 'kursiv, textLeise' },
-    knopf: { flaeche: 'akzent', text: 'akzentText', ecken: '10px', hoehe: '44px', rand: 'none', zweitrangig: 'transparent mit 1px Rand in rahmen, Text in text', schrift: 'wie Fließtext, 18px' },
-    css: [
-      ':root{--im-paper:#f5eddb;--im-paper2:#efe4cc;--im-ink:#2b2119;--im-ink2:#6b5843;--im-gold:#c9a45c;--im-green:#2f6b4f;--im-red:#9b2d2a;--im-blue:#2d4f86;--im-line:rgba(107,88,67,.35)}',
-      '@media (prefers-color-scheme:dark){:root{--im-paper:#3b3327;--im-paper2:#2a211b;--im-ink:#f5eddb;--im-ink2:#cbb894;--im-gold:#e6c886;--im-green:#6fae8c;--im-red:#e08a6f;--im-blue:#8fb0e6;--im-line:rgba(230,200,134,.28)}}',
-      "body{background:var(--im-paper2);color:var(--im-ink);font-family:'EB Garamond','Iowan Old Style',Palatino,Georgia,serif;font-size:18px;line-height:1.45}",
-      'h1,h2,h3{font-variant:small-caps;letter-spacing:.06em;font-weight:600}',
-      'h2{border-bottom:1px solid var(--im-gold);padding-bottom:4px}',
-      'button{min-height:44px;border-radius:10px;background:var(--im-green);color:#fff;border:none;font:inherit;padding:6px 16px}',
-    ].join('\n'),
-    deko: 'anhang:deko-station',
+    stationen: 'rund',
+    bausteine: 'leicht rund, Schatten, Fläche',
+    knoepfe: 'rund, gefüllt',
+    schrift: 'elegant',
+    trenner: 'Linie',
+    muster: 'keins',
+    deko: 'Notenlinien mit kleinen Noten, Fermaten, Quintenzirkel-Segmente, goldene Ornamente wie auf alten Notenbüchern',
   },
   demo,
 });
