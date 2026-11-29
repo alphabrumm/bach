@@ -36,3 +36,4 @@ body.ro .imReset{display:none}
 @media (max-width:380px){
   #scoreView .topbar{flex-wrap:wrap;height:auto!important;row-gap:2px}
 }
+.studypage:has(> .studycfg[style*="none"]){justify-content:center}

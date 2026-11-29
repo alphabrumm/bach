@@ -128,6 +128,7 @@ async function snapFromVorlage(v) {
   if (E.farben) S0.col = { stimmen: 'voices', haende: 'hands', 'hände': 'hands', aus: 'none' }[E.farben] || 'voices';
   if (E.beschriften === false) S0.canLabel = false;
   if (E.erklaerung === false) S0.explain = false;
+  if (E.optionen != null) S0.optionen = E.optionen === false ? 'aus' : E.optionen === true ? 'offen' : ({ aus: 'aus', offen: 'offen', eingeklappt: 'eingeklappt', zu: 'eingeklappt' }[String(E.optionen).toLowerCase()] || 'eingeklappt');
   const Q = V.quintenzirkel || {};
   if (Q.reiter) S0.cqTab = /jazz/i.test(Q.reiter) ? 'jazz' : 'klassik';
   if (Q.vorzeichen != null) S0.cqSig = !!Q.vorzeichen;
@@ -296,7 +297,14 @@ function loadGlobals(snap) {
   const q = snap.ui && snap.ui.cq; CQ.pos = q && q.pos >= 0 && q.pos < 12 ? q.pos : 0; CQ.minor = !!(q && q.minor); CQ.alt = !!(q && q.alt);
   hbTask = null; ivTask = null; rdRun = null; clearInterval(rdStart.t);
   try { tempo.value = S.tempoPct; showTempo(); syncPanel(); } catch (e) {}
+  syncCfgPanels();
 }
+// Einstellungen der Übungen: standardmäßig eingeklappt; der Lernpfad kann sie öffnen oder ganz ausblenden
+function syncCfgPanels() {
+  const mode = S.optionen || 'eingeklappt';
+  $$('.studycfg').forEach(d => { d.open = mode === 'offen'; d.style.display = mode === 'aus' ? 'none' : ''; });
+}
+syncCfgPanels();
 async function navigate(snap) {
   stopPlayback(true); clearSelection(); hideCards();
   const a = snap.ansicht;

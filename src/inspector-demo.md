@@ -39,7 +39,7 @@ XP: 15
 ### App-Aufgabe: Harmonien selbst bestimmen
 Bestimme drei Harmonien aus dem Präludium richtig.
 ```vorlage
-{"ansicht": "harmonien", "stueck": "bwv846p", "harmonieuebung": {"niveau": 1, "antworten": "funktionen"}}
+{"ansicht": "harmonien", "stueck": "bwv846p", "harmonieuebung": {"niveau": 1, "antworten": "funktionen"}, "einstellungen": {"optionen": "aus"}}
 ```
 Ereignis: harmonie-richtig
 Prüfung: {"ereignis": "harmonie-richtig", "anzahl": 3}
@@ -87,7 +87,7 @@ XP: 10
 ### App-Aufgabe: Noten lesen
 Lies Töne im Violinschlüssel und tippe sie auf der Klaviatur.
 ```vorlage
-{"ansicht": "notenlesen", "notenlesen": {"schluessel": "violin", "aufgabe": "ton", "umfang": "system", "vorzeichen": "keine"}}
+{"ansicht": "notenlesen", "notenlesen": {"schluessel": "violin", "aufgabe": "ton", "umfang": "system", "vorzeichen": "keine"}, "einstellungen": {"optionen": "aus"}}
 ```
 Ereignis: note-richtig
 Tipp: Die Linien von unten: e – g – h – d – f.
@@ -96,7 +96,7 @@ XP: 5
 ### App-Aufgabe: Intervalle hören
 Höre drei Intervalle richtig heraus.
 ```vorlage
-{"ansicht": "intervalle", "intervalle": {"modus": "hoeren", "auswahl": ["k3", "g3", "r5", "r8"], "richtung": "auf"}}
+{"ansicht": "intervalle", "intervalle": {"modus": "hoeren", "auswahl": ["k3", "g3", "r5", "r8"], "richtung": "auf"}, "einstellungen": {"optionen": "aus"}}
 ```
 Ereignis: intervall-richtig
 Prüfung: {"ereignis": "intervall-richtig", "anzahl": 3}
@@ -106,7 +106,7 @@ XP: 10
 ### App-Aufgabe: Intervalle lesen
 Benenne drei Intervalle im Notenbild richtig.
 ```vorlage
-{"ansicht": "intervalle", "intervalle": {"modus": "lesen", "auswahl": ["k2", "g2", "k3", "g3", "r4", "r5"], "richtung": "gemischt"}}
+{"ansicht": "intervalle", "intervalle": {"modus": "lesen", "auswahl": ["k2", "g2", "k3", "g3", "r4", "r5"], "richtung": "gemischt"}, "einstellungen": {"optionen": "aus"}}
 ```
 Prüfung: {"ereignis": "intervall-richtig", "anzahl": 3}
 Tipp: Zähle Linien und Zwischenräume – beide Töne mitzählen.
@@ -115,7 +115,7 @@ XP: 10
 ### App-Aufgabe: Intervalle bauen
 Baue zehn Intervalle hintereinander richtig auf der Klaviatur.
 ```vorlage
-{"ansicht": "intervalle", "intervalle": {"modus": "bauen", "auswahl": ["k3", "g3", "r4", "r5"], "richtung": "auf"}}
+{"ansicht": "intervalle", "intervalle": {"modus": "bauen", "auswahl": ["k3", "g3", "r4", "r5"], "richtung": "auf"}, "einstellungen": {"optionen": "aus"}}
 ```
 Ereignis: serie-zehn
 Tipp: Große Terz = 4 Halbtöne, kleine Terz = 3, reine Quinte = 7.
