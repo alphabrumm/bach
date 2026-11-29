@@ -1675,6 +1675,7 @@ function initVerovio() {
           setTimeout(res, 15000);
         });
         tk = new verovio.toolkit();
+        if (PROBE && verovio.enableLog) try { verovio.enableLog(verovio.LOG_OFF); } catch (e) {}   // keine Verovio-Warnungen in der Konsole
         return tk;
       } catch (e) { console.warn('Verovio-Quelle fehlgeschlagen', u, e); }
     }
@@ -1688,7 +1689,7 @@ async function openPiece(id) {
   stopPlayback(); clearSelection(); hideCards();
   show('scoreView');
   const meta = catalog.find(c => c.id === id) || { id };
-  const bk = BOOKS.find(b => b.id === meta.book); if (bk && bk !== curBook) { curBook = bk; ['#bookView', '#scoreView'].forEach(v => $(v).style.setProperty('--c', bk.c)); renderToc(); }
+  const bk = meta.book && BOOKS.find(b => b.id === meta.book); if (bk && bk !== curBook) { curBook = bk; ['#bookView', '#scoreView'].forEach(v => $(v).style.setProperty('--c', bk.c)); renderToc(); }
   $('#scoreView .topbar .title').textContent = `${meta.title || ''} · ${meta.keyName || ''}`;
   $('#pageHead').innerHTML = `<h2>${esc(meta.title || '')}</h2><div class="meta">${[meta.composer ? esc(meta.composer) : '', meta.keyName, meta.bwv ? 'BWV ' + meta.bwv : '', meta.voicesLabel].filter(Boolean).join(' · ')}</div>`;
   $('#score').innerHTML = '<div id="loading">Notenstecher bei der Arbeit …</div>';
@@ -2350,8 +2351,8 @@ function keepSelectionVisible() {
   if (bottomOnScreen > cardTop - 12) sc.scrollBy({ top: bottomOnScreen - cardTop + 24, behavior: 'smooth' });
 }
 
-function selectNote(n) { endMarkMode(); selNote = n;   // eine bestehende Takt-Markierung bleibt erhalten
-  if (!selRange) loopOn = false; playhead = n.onset; snapSelToPlayhead(n.onset); markSelection(); updateCursor(); showNoteInfo(n); }
+function selectNote(n) { endMarkMode(); selNote = n;   // eine bestehende Takt-Markierung bleibt erhalten und springt nicht mit
+  if (!selRange) loopOn = false; playhead = n.onset; markSelection(); updateCursor(); showNoteInfo(n); }
 function selectMeasure(m) {
   selNote = null; selHidden = false;
   if (markAnchor != null && Date.now() < markUntil && m !== markAnchor) {
@@ -2564,7 +2565,7 @@ function drawSections() {
 // Liste aller Abschnitte
 function renderSecList() {
   const el = $('#secList'); if (!el) return;
-  if (!sections.length) { el.innerHTML = PROBE ? '<div class="small">Noch keine Beschriftungen. Tippe einen Takt an, dann innerhalb von 2 s einen zweiten Takt, dann „＋ Beschriften“.</div>' : '<div class="small">Noch keine Abschnitte. Takt antippen, innerhalb von 2 s einen zweiten Takt antippen, dann „＋ Übe-Abschnitt“.</div>'; return; }
+  if (!sections.length) { el.innerHTML = PROBE ? '<div class="small">Noch keine Beschriftungen. Tippe doppelt in einen Takt, dann innerhalb von 2 s auf einen zweiten Takt, dann „＋ Beschriften“.</div>' : '<div class="small">Noch keine Abschnitte. Doppelt in einen Takt tippen, innerhalb von 2 s einen zweiten Takt antippen, dann „＋ Übe-Abschnitt“.</div>'; return; }
   if (PROBE) { el.innerHTML = sections.map(sec => `<button class="secitem" data-id="${sec.id}"><span class="dot" style="background:${secColor(sec)}"></span><span class="nm">${esc(sec.name)}<br><i>T. ${mLabel(sec.a)}${sec.b !== sec.a ? '–' + mLabel(sec.b) : ''}${secLocked(sec) ? ' · aus dem Lernpfad' : ''}</i></span></button>`).join(''); return; }
   const total = sections.reduce((x, y) => x + y.total, 0);
   el.innerHTML = sections.map(sec => `<button class="secitem" data-id="${sec.id}">
@@ -2620,7 +2621,23 @@ function measureAt(x, y) {
   for (const [k, m] of Object.entries(layout.measures)) if (x >= m.l && x <= m.r && y >= m.t - 30 && y <= m.b + 30) return +k;
   return null;
 }
+// Doppeltipp irgendwo im Takt markiert den Takt (auch auf einer Note). Ein einfacher Tipp gilt erst,
+// wenn kein zweiter folgt – so erklingt beim Doppeltipp keine versehentlich getroffene Note.
+const DBL_MS = 300, DBL_PX = 40;
+let tapPend = null;
 function tapAt(x, y) {
+  if (tapPend && Date.now() - tapPend.t < DBL_MS && Math.hypot(x - tapPend.x, y - tapPend.y) < DBL_PX) {
+    clearTimeout(tapPend.timer); tapPend = null;
+    const mk = measureAt(x, y);
+    if (mk) { endMarkMode(); selectMeasure(mk); }
+    return;
+  }
+  if (tapPend) { clearTimeout(tapPend.timer); const p = tapPend; tapPend = null; singleTap(p.x, p.y); }
+  const p = { x, y, t: Date.now() };
+  p.timer = setTimeout(() => { if (tapPend === p) { tapPend = null; singleTap(x, y); } }, DBL_MS);
+  tapPend = p;
+}
+function singleTap(x, y) {
   const sh = secHits.find(h => x >= h.l - 4 && x <= h.r + 4 && y >= h.t - 12 && y <= h.b + 12);
   if (sh && Date.now() >= markUntil) { const sec = sections.find(z => z.id === sh.id); if (sec) { selectSection(sec); return; } }
   if (Date.now() < markUntil) { const mk = measureAt(x, y); if (mk) { selectMeasure(mk); return; } } // Markiermodus hat Vorrang
@@ -2633,8 +2650,14 @@ function tapAt(x, y) {
     else playOrnamented(n, audio.now() + 0.01, Math.min(1.6, n.playTicks * spt()), 0.8);
     return;
   }
-  // Aktive Markierungen werden nur über den Mülleimer gelöscht – Tippen daneben ändert sie nicht
-  if (selRange) { if (selNote) { selNote = null; markSelection(); } return; }
+  // Aktive Markierungen werden nur über den Mülleimer gelöscht – Tippen daneben ändert sie nicht;
+  // Tippen in die Markierung zeigt wieder ihre Harmonien
+  if (selRange) {
+    const mk = measureAt(x, y);
+    if (selNote) { selNote = null; markSelection(); }
+    if (mk && mk >= selRange.a && mk <= selRange.b) refreshCard();
+    return;
+  }
   for (const [k, m] of Object.entries(layout.measures)) {
     if (x >= m.l && x <= m.r && y >= m.t - 30 && y <= m.b + 30) { selectMeasure(+k); return; }
   }

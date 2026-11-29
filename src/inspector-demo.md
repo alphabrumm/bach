@@ -5,7 +5,7 @@ Kopfbild-Art: klein
 
 ## Station: Das Präludium C-Dur untersuchen
 Stations-Deko: anhang:deko-noten | rechts
-In der App siehst du das **Präludium C-Dur** aus Bachs Wohltemperiertem Klavier. Tippe einen Takt an und kurz danach einen zweiten: Der Abschnitt ist markiert, unten öffnet sich das Analysefenster mit den Harmonien. Mit ▶ spielst du ab, mit dem Finger spulst du waagrecht durch die Noten.
+In der App siehst du das **Präludium C-Dur** aus Bachs Wohltemperiertem Klavier. Tippe doppelt in einen Takt und kurz danach auf einen zweiten: Der Abschnitt ist markiert, unten öffnet sich das Analysefenster mit den Harmonien. Mit ▶ spielst du ab, mit dem Finger spulst du waagrecht durch die Noten.
 
 ### App-Aufgabe: Den Anfang anhören
 Hör dir die markierten Takte 1–4 vollständig an. Wie kehrt die Harmonie zur Tonika zurück?
