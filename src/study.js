@@ -15,13 +15,20 @@ const fmtS = s => s < 10 ? s.toFixed(1).replace('.', ',') + ' s' : Math.round(s)
 
 // ---------- Klaviatur ----------
 // lo/hi: MIDI-Grenzen (weiße Tasten); onPress(midi)
+// Großer Umfang (beide Schlüssel): zwei Reihen – oben ab c' (rechte Hand, Violinschlüssel), unten bis h (linke Hand, Bassschlüssel)
 function makeKeyboard(el, lo, hi, onPress) {
-  const whites = []; for (let m = lo; m <= hi; m++) if (NATS.includes(m % 12)) whites.push(m);
-  const W = 100 / whites.length;
-  let h = '<div class="kb">';
-  whites.forEach((m, i) => { h += `<button class="wk" data-m="${m}" style="left:${i * W}%;width:${W}%">${m % 12 === 0 ? `<i>c${m / 12 - 4 >= 0 ? "'".repeat(m / 12 - 4) : ''}</i>` : ''}<b></b></button>`; });
-  whites.forEach((m, i) => { if (m + 1 <= hi && !NATS.includes((m + 1) % 12)) h += `<button class="bk" data-m="${m + 1}" style="left:${(i + 1) * W - W * 0.32}%;width:${W * 0.64}%"><b></b></button>`; });
-  el.innerHTML = h + '</div>';
+  const row = (a, b) => {
+    const whites = []; for (let m = a; m <= b; m++) if (NATS.includes(m % 12)) whites.push(m);
+    const W = 100 / whites.length;
+    let h = '<div class="kb">';
+    whites.forEach((m, i) => { h += `<button class="wk" data-m="${m}" style="left:${i * W}%;width:${W}%">${m % 12 === 0 ? `<i>${m / 12 - 4 >= 0 ? 'c' + "'".repeat(m / 12 - 4) : 'C' + ','.repeat(3 - m / 12)}</i>` : ''}<b></b></button>`; });
+    whites.forEach((m, i) => { if (m + 1 <= b && !NATS.includes((m + 1) % 12)) h += `<button class="bk" data-m="${m + 1}" style="left:${(i + 1) * W - W * 0.32}%;width:${W * 0.64}%"><b></b></button>`; });
+    return h + '</div>';
+  };
+  const split = 60 - lo >= 12 && hi - 60 >= 12;
+  el.innerHTML = split
+    ? `<div class="kbsplit"><div class="kbrow"><span class="kbclef" title="rechte Hand · Violinschlüssel">𝄞</span>${row(60, hi)}</div><div class="kbrow"><span class="kbclef" title="linke Hand · Bassschlüssel">𝄢</span>${row(lo, 59)}</div></div>`
+    : `<div class="kbsplit">${row(lo, hi)}</div>`;
   const kb = el.firstChild;
   kb.addEventListener('pointerdown', e => { const k = e.target.closest('[data-m]'); if (!k) return; e.preventDefault(); onPress(+k.dataset.m); });
   return {

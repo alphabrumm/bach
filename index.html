@@ -66,12 +66,15 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .pill{font-family:inherit;font-size:16px;border:1px solid rgba(47,107,79,.5);background:rgba(47,107,79,.12);border-radius:9px;padding:4px 12px;margin-left:6px}
 .weak{font-size:15px;margin-top:10px;color:var(--ink2)}.weak span{display:inline-block;margin:2px 6px 2px 0;color:var(--ink)}.weak i{color:#a8412a;font-style:normal;font-size:13px}
 .kbwrap{user-select:none;-webkit-user-select:none}
+.kbsplit{display:flex;flex-direction:column;gap:10px}
+.kbrow{display:flex;align-items:stretch;gap:6px}.kbrow .kb{flex:1;height:120px}
+.kbclef{width:26px;display:flex;align-items:center;justify-content:center;font-size:30px;color:var(--ink2);line-height:1}
 .kb{position:relative;height:150px;touch-action:none}
 .kb .wk,.kb .bk{position:absolute;top:0;padding:0;border-radius:0 0 6px 6px;font-family:inherit;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
 .kb .wk{height:100%;background:linear-gradient(#fffdf8,#f2ead9);border:1px solid rgba(60,45,30,.45);z-index:1;padding-bottom:6px}
 .kb .bk{height:62%;background:linear-gradient(#3a3028,#17120d);border:1px solid #000;z-index:2;color:#eadbc0;padding-bottom:4px}
 .kb .wk i{font-size:11px;color:var(--ink2);font-style:normal;position:absolute;bottom:22px}
-.kb b{font-size:12px;font-weight:600;min-height:14px}.kb.names b::before{content:attr(data-n);font-weight:400;opacity:.65}
+.kb b{font-size:12px;font-weight:600;min-height:14px}.kbsplit.names b::before{content:attr(data-n);font-weight:400;opacity:.65}
 .kb .down{background:#c9a45c !important}.kb .ok{background:#5d9a76 !important;color:#fff}.kb .bad{background:#c4593d !important;color:#fff}
 .kb .hint{box-shadow:inset 0 0 0 3px #2f6b4f;background:rgba(93,154,118,.35) !important}
 .kb .bk.hint{background:#2f6b4f !important}
@@ -3236,13 +3239,20 @@ const fmtS = s => s < 10 ? s.toFixed(1).replace('.', ',') + ' s' : Math.round(s)
 
 // ---------- Klaviatur ----------
 // lo/hi: MIDI-Grenzen (weiße Tasten); onPress(midi)
+// Großer Umfang (beide Schlüssel): zwei Reihen – oben ab c' (rechte Hand, Violinschlüssel), unten bis h (linke Hand, Bassschlüssel)
 function makeKeyboard(el, lo, hi, onPress) {
-  const whites = []; for (let m = lo; m <= hi; m++) if (NATS.includes(m % 12)) whites.push(m);
-  const W = 100 / whites.length;
-  let h = '<div class="kb">';
-  whites.forEach((m, i) => { h += `<button class="wk" data-m="${m}" style="left:${i * W}%;width:${W}%">${m % 12 === 0 ? `<i>c${m / 12 - 4 >= 0 ? "'".repeat(m / 12 - 4) : ''}</i>` : ''}<b></b></button>`; });
-  whites.forEach((m, i) => { if (m + 1 <= hi && !NATS.includes((m + 1) % 12)) h += `<button class="bk" data-m="${m + 1}" style="left:${(i + 1) * W - W * 0.32}%;width:${W * 0.64}%"><b></b></button>`; });
-  el.innerHTML = h + '</div>';
+  const row = (a, b) => {
+    const whites = []; for (let m = a; m <= b; m++) if (NATS.includes(m % 12)) whites.push(m);
+    const W = 100 / whites.length;
+    let h = '<div class="kb">';
+    whites.forEach((m, i) => { h += `<button class="wk" data-m="${m}" style="left:${i * W}%;width:${W}%">${m % 12 === 0 ? `<i>${m / 12 - 4 >= 0 ? 'c' + "'".repeat(m / 12 - 4) : 'C' + ','.repeat(3 - m / 12)}</i>` : ''}<b></b></button>`; });
+    whites.forEach((m, i) => { if (m + 1 <= b && !NATS.includes((m + 1) % 12)) h += `<button class="bk" data-m="${m + 1}" style="left:${(i + 1) * W - W * 0.32}%;width:${W * 0.64}%"><b></b></button>`; });
+    return h + '</div>';
+  };
+  const split = 60 - lo >= 12 && hi - 60 >= 12;
+  el.innerHTML = split
+    ? `<div class="kbsplit"><div class="kbrow"><span class="kbclef" title="rechte Hand · Violinschlüssel">𝄞</span>${row(60, hi)}</div><div class="kbrow"><span class="kbclef" title="linke Hand · Bassschlüssel">𝄢</span>${row(lo, 59)}</div></div>`
+    : `<div class="kbsplit">${row(lo, hi)}</div>`;
   const kb = el.firstChild;
   kb.addEventListener('pointerdown', e => { const k = e.target.closest('[data-m]'); if (!k) return; e.preventDefault(); onPress(+k.dataset.m); });
   return {
