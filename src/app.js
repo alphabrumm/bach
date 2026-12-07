@@ -579,7 +579,7 @@ async function openPiece(id) {
     piece = p;
     model = buildModel(piece); computeAccidentals(model); loadOwn(id); harmony = analyzeHarmony(model, own);
     playable = model.notes.filter(n => !n.tieEnd).sort((a, b) => a.onset - b.onset || a.role - b.role);
-    TOTAL = model.measures * MEASURE;
+    TOTAL = mStart(model.measures + 1);
     VOICE_NAMES = model.voiceCount === 2 ? { 1: 'Oberstimme', 3: 'Unterstimme' } : { 1: 'Sopran', 2: 'Alt', 4: 'Tenor', 3: 'Bass' };
     loadSections(id); buildChips(); syncPanel();
     playhead = piece.pickup ? MEASURE - piece.pickup : 0;
@@ -697,11 +697,11 @@ function computeLayout() {
   for (let n = 1; n <= model.measures; n++) {
     const m = measures[n]; if (!m) continue;
     const pts = sysPts[m.sys];
-    const t0 = (n - 1) * MEASURE;
-    const inner = [...firstX.entries()].filter(([t]) => t >= t0 && t < t0 + MEASURE).sort((a, b) => a[0] - b[0]);
+    const t0 = mStart(n), t1 = mStart(n + 1);
+    const inner = [...firstX.entries()].filter(([t]) => t >= t0 && t < t1).sort((a, b) => a[0] - b[0]);
     if (!inner.length || inner[0][0] !== t0) pts.push({ t: t0, x: m.l + 12 });
     inner.forEach(([t, x]) => pts.push({ t, x }));
-    pts.push({ t: t0 + MEASURE - 0.001, x: m.r - 6 });
+    pts.push({ t: t1 - 0.001, x: m.r - 6 });
   }
   sysPts.forEach(p => { p.sort((a, b) => a.t - b.t); for (let i = 1; i < p.length; i++) if (p[i].x < p[i - 1].x) p[i].x = p[i - 1].x; });
   layout = { systems, measures, heads, sysPts };
@@ -709,7 +709,7 @@ function computeLayout() {
 function tickToPos(t) {
   if (!layout) return null;
   t = Math.max(0, Math.min(TOTAL - 0.01, t));
-  const m = layout.measures[Math.floor(t / MEASURE) + 1]; if (!m) return null;
+  const m = layout.measures[mOf(t)]; if (!m) return null;
   const pts = layout.sysPts[m.sys];
   let x = pts[0].x;
   for (let i = 0; i < pts.length - 1; i++) if (t >= pts[i].t && t <= pts[i + 1].t) {
@@ -859,10 +859,10 @@ function toggleInfo() {
       }
       const changed = a !== selRange.a || b !== selRange.b;
       selRange = { a, b };
-      if (changed) { playhead = (a - 1) * MEASURE; updateCursor(); }
+      if (changed) { playhead = mStart(a); updateCursor(); }
       markSelection();
       if (changed && infoShown()) showRangeInfo();
-      if (changed && loopOn && playing) startPlayback((a - 1) * MEASURE);
+      if (changed && loopOn && playing) startPlayback(mStart(a));
       requestAnimationFrame(keepSelectionVisible);
     };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
@@ -994,7 +994,7 @@ function keyWhy(bt) {
   let a = bt.measure - 1, b = a; while (a > 0 && same(ks[a - 1], K)) a--; while (b < ks.length - 1 && same(ks[b + 1], K)) b++;
   const home = same(K, pieceKey(piece)), span = a === b ? `Takt ${mLabel(a + 1)}` : `Takte ${mLabel(a + 1)}–${mLabel(b + 1)}`;
   if (a === 0 && home) return `Grundtonart des Stücks (Vorzeichnung). Sie gilt, bis eine andere Tonart durch eine Kadenz bestätigt wird.`;
-  const cad = cadences(harmony.beats, K, a * pm, Math.min(ks.length, b + 2) * pm - 1).map(j => mLabel(harmony.beats[j].measure));
+  const cad = cadences(harmony.beats, K, harmony.mFirst ? harmony.mFirst[a] : a * pm, (harmony.mFirst ? harmony.mFirst[Math.min(ks.length, b + 2)] : Math.min(ks.length, b + 2) * pm) - 1).map(j => mLabel(harmony.beats[j].measure));
   const uniq = [...new Set(cad)];
   let t = `Die Töne der ${span} passen am besten zu ${keyName(K)}. `;
   if (uniq.length) t += `Bestätigt durch eine Kadenz (Dominante → Tonika mit Grundton im Bass) in Takt ${uniq.slice(0, 4).join(', ')}${uniq.length > 4 ? ' …' : ''}; danach folgt nicht gleich wieder eine Kadenz in der vorigen Tonart.`;
@@ -1141,7 +1141,7 @@ function toggleBeatExplain(i, silent) { if (PROBE && S.explainLock) return;   //
 // Analyse-Fenster: welcher markierte Takt ist „aktuell“? Der des Abspielkopfs, sonst der erste
 let shownCur = null, infoMode = null;
 function analysisMeasure() {
-  const t = playing ? curTick() : playhead, m = Math.floor(t / MEASURE + 1e-6) + 1;
+  const t = playing ? curTick() : playhead, m = mOf(t);
   return m >= selRange.a && m <= selRange.b ? m : selRange.a;
 }
 function refreshAnalysis() {
@@ -1198,9 +1198,9 @@ function showRangeInfo() {
   openInfo(h, act => {
     if (ownAct(act)) return;
     if (sec && sectionAct(sec, act)) return;
-    if (act === 'play') { if (playing) stopPlayback(); else { loopOn = false; startPlayback((a - 1) * MEASURE, b * MEASURE); } }
-    if (act === 'loop') { loopOn = !loopOn; if (loopOn) startPlayback((a - 1) * MEASURE); else stopPlayback(); showRangeInfo(); }
-    if (act === 'from') { loopOn = false; startPlayback((a - 1) * MEASURE); }
+    if (act === 'play') { if (playing) stopPlayback(); else { loopOn = false; startPlayback(mStart(a), mStart(b + 1)); } }
+    if (act === 'loop') { loopOn = !loopOn; if (loopOn) startPlayback(mStart(a)); else stopPlayback(); showRangeInfo(); }
+    if (act === 'from') { loopOn = false; startPlayback(mStart(a)); }
     if (act === 'clear') { clearSelection(); }
     if (act === 'nlx') { selNote = null; markSelection(); showRangeInfo(); return; }
     if (act === 'nlhear' && selNote) { const n = selNote; audio.ensure(); if (n.grace) audio.note(n.midi, audio.now() + 0.02, 0.4, 0.8, n.role); else playOrnamented(n, audio.now() + 0.02, Math.min(2.5, n.playTicks * spt()) || 0.6, 0.8); return; }
@@ -1263,8 +1263,8 @@ function selectMeasure(m) {
     clearTimeout(markTimer);
     markTimer = setTimeout(() => { endMarkMode(); markSelection(); if ($('#info').classList.contains('show') && selRange && selRange.a === selRange.b) showRangeInfo(); }, 2000);
   }
-  if (playing && loopOn) startPlayback((selRange.a - 1) * MEASURE);
-  playhead = (selRange.a - 1) * MEASURE;
+  if (playing && loopOn) startPlayback(mStart(selRange.a));
+  playhead = mStart(selRange.a);
   markSelection(); updateCursor(); showRangeInfo();
 }
 function endMarkMode() { markAnchor = null; markUntil = 0; clearTimeout(markTimer); }
@@ -1370,7 +1370,7 @@ function addSection(a, b) {
 }
 function selectSection(sec) {
   endMarkMode(); selNote = null; selHidden = false; selRange = { a: sec.a, b: sec.b };
-  playhead = (sec.a - 1) * MEASURE; markSelection(); updateCursor(); showSection(sec);
+  playhead = mStart(sec.a); markSelection(); updateCursor(); showSection(sec);
 }
 function practiceSec(sec) { return practice && practice.id === sec.id ? (Date.now() - practice.start) / 1000 : 0; }
 // Ein Übe-Abschnitt ist ein normales Analyse-Fenster mit Namen, Bewertung und Übezeit
@@ -1770,8 +1770,8 @@ function startPlayback(from, until) {
   if (from >= TOTAL - 1) from = 0;
   let loopStart = null, loopEnd = null;
   if (loopOn) {
-    const r = selRange || { a: Math.floor(from / MEASURE) + 1, b: Math.floor(from / MEASURE) + 1 };
-    loopStart = (r.a - 1) * MEASURE; loopEnd = r.b * MEASURE;
+    const r = selRange || { a: mOf(from), b: mOf(from) };
+    loopStart = mStart(r.a); loopEnd = mStart(r.b + 1);
     if (from < loopStart || from >= loopEnd) from = loopStart;
   }
   snapSelToPlayhead(from);
@@ -1855,7 +1855,7 @@ function schedule() {
     if (!audible(n)) continue;
     const when = pl.t0Time + (n.onset - pl.t0Tick) * s;
     const len = Math.min(n.playTicks, pl.end - n.onset) * s;
-    const accent = Math.abs(n.onset % BEAT) < 1e-6 ? 1 : Math.abs(n.onset % (TPW / 8)) < 1e-6 ? 0.88 : 0.78;
+    const np = n.onset - mStart(n.measure), accent = Math.abs(np % BEAT) < 1e-6 ? 1 : Math.abs(np % (TPW / 8)) < 1e-6 ? 0.88 : 0.78;
     const vv = { 1: 0.95, 2: 0.78, 4: 0.78, 3: 0.88 }[n.role] || 0.85;
     playOrnamented(n, Math.max(when, now), Math.max(0.05, len * 0.97), accent * vv);
   }
@@ -1891,7 +1891,7 @@ function frame() {
 function firstOnsetFrom(tick) { const n = playable.find(x => x.onset >= tick - 1e-6 && !x.grace); return n ? n.onset : Infinity; }
 function snapSelToPlayhead(t) {   // bei Neupositionierung: Rechteck springt zum Abspielkopf
   if (!S.follow || !selRange || loopOn || handleDrag) return;
-  const m = Math.floor(t / MEASURE + 1e-6) + 1;
+  const m = mOf(t);
   if (m >= selRange.a && m <= selRange.b) return;
   const len = selRange.b - selRange.a + 1, N = model.measures;
   selRange = { a: m, b: Math.min(N, m + len - 1) }; markSelection();
@@ -1901,7 +1901,7 @@ function followPlayhead(t) {
   if (!S.follow || !selRange || loopOn || handleDrag) return;
   let { a, b } = selRange, moved = false;
   const len = b - a + 1, N = model.measures;
-  while (b < N && t >= firstOnsetFrom(b * MEASURE)) { a = b + 1; b = Math.min(N, b + len); moved = true; }
+  while (b < N && t >= firstOnsetFrom(mStart(b + 1))) { a = b + 1; b = Math.min(N, b + len); moved = true; }
   if (moved) { selRange = { a, b }; markSelection(); if (infoShown()) showRangeInfo(); }
 }
 function autoScroll() {
@@ -1962,7 +1962,7 @@ function jumpTo(tick, audition) {
     flashNotes(ns.map(n => n.id)); clearTimeout(jumpTo.t); jumpTo.t = setTimeout(() => flashNotes([]), 450);
   }
 }
-const measStart = k => (k - 1) * MEASURE;
+const measStart = k => mStart(k);
 document.addEventListener('keydown', e => {
   if (!$('#scoreView').classList.contains('show') || !model) return;
   const tg = e.target; if (tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) && tg.type !== 'range')) return;
@@ -1971,7 +1971,7 @@ document.addEventListener('keydown', e => {
   // zählen vom letzten Sprungziel aus, sonst von der gerade klingenden Note bzw. dem Taktanfang
   let here = playing ? curTick() : playhead;
   if (playing && lastJump && performance.now() - lastJump.at < 1500) here = lastJump.tick;
-  const curM = Math.floor(here / MEASURE + eps) + 1;
+  const curM = mOf(here);
   if (k === ' ') { e.preventDefault(); if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur(); $('#play').click(); return; }
   if (k === 'ArrowLeft' || k === 'ArrowRight') {
     e.preventDefault();
@@ -2034,7 +2034,7 @@ $('#aboutBody').addEventListener('click', e => {
   const a = +b.dataset.a + off, z = +b.dataset.b + off;
   $('#aboutPanel').classList.remove('show');
   endMarkMode(); selNote = null; selRange = { a, b: z }; loopOn = false;
-  playhead = (a - 1) * MEASURE; markSelection(); updateCursor(); showRangeInfo();
+  playhead = mStart(a); markSelection(); updateCursor(); showRangeInfo();
   const m = layout.measures[a]; if (m) $('#scroller').scrollTo({ top: Math.max(1, m.t + $('#page').offsetTop - 140), behavior: 'smooth' });
 });
 

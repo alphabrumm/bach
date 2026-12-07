@@ -48,7 +48,7 @@ const MX = (() => {
     // Taktlängen: aus der ersten Stimme (alle Stimmen laufen parallel)
     const nMeasures = Math.max(...parts.map(p => kids(p, 'measure').length));
     const mLen = new Array(nMeasures).fill(0);
-    let staffBase = 0, timeWarned = false, modeGiven = false;
+    let staffBase = 0, modeGiven = false, curTime = null; const meterAt = [];   // Taktwechsel (Takt, Taktart) aus der ersten Stimme
     parts.forEach((part, pi) => {
       const measures = kids(part, 'measure');
       let div = 1, staves = 1, start = 0;
@@ -67,7 +67,7 @@ const MX = (() => {
             const ti = kid(el, 'time');
             if (ti) { const t = { num: num(ti, 'beats', 4), den: num(ti, 'beat-type', 4) };
               if (!ctx.time) ctx.time = t;
-              else if ((t.num !== ctx.time.num || t.den !== ctx.time.den) && !timeWarned) { timeWarned = true; problems.push(`Taktwechsel ab Takt ${mi + 1} wird nicht dargestellt (die App kennt eine Taktart je Stück).`); } }
+              if (pi === 0 && (!curTime || t.num !== curTime.num || t.den !== curTime.den)) { if (curTime) meterAt.push({ m: mi + 1, num: t.num, den: t.den }); curTime = t; } }
             kids(el, 'clef').forEach(c => {
               const sn = +(c.getAttribute('number') || 1), name = clefName(txt(c, 'sign', 'G'), num(c, 'line', 2));
               ctx.clefs.push({ voice: '*', staff: staffBase + sn, t: mi === 0 && cur === 0 ? -1 : mStart + cur, clef: name });
@@ -129,7 +129,7 @@ const MX = (() => {
           }
         }
         maxT = Math.max(maxT, cur);
-        if (pi === 0) mLen[mi] = maxT || (ctx.time ? TPW * ctx.time.num / ctx.time.den : TPW);
+        if (pi === 0) mLen[mi] = maxT || (curTime ? TPW * curTime.num / curTime.den : TPW);
         // weitere Stimmen richten ihre Taktanfänge an der ersten Stimme aus
         start = mStart + (pi === 0 ? mLen[mi] : maxT);
       });
@@ -142,6 +142,16 @@ const MX = (() => {
     // Auftakt: erster Takt kürzer als die Taktart
     if (mLen[0] > 0 && mLen[0] < MT - 1e-6) ctx.partial = mLen[0];
     ctx.repeats = ctx.repeats.filter(r => r.to != null);
+    // zweigeteilte Takte (Wiederholungszeichen mitten im Takt) wieder zusammenfügen, damit die Taktzahlen dem Druck entsprechen
+    { const lenAt = i => { let t = ctx.time; meterAt.forEach(c => { if (c.m <= i + 1) t = c; }); return TPW * t.num / t.den; };
+      const keep = [0]; let i = 0;
+      while (i < nMeasures) {
+        if (i > 0 && mLen[i] < lenAt(i) - 1e-6 && i + 1 < nMeasures && Math.abs(mLen[i] + mLen[i + 1] - lenAt(i)) < 1e-6 && !meterAt.some(c => c.m === i + 2)) {
+          meterAt.forEach(c => { if (c.m > i + 1) c.m--; }); ctx.bars0Merged = (ctx.bars0Merged || 0) + 1; keep.push(partStarts[i + 2]); i += 2; continue; }
+        keep.push(partStarts[i + 1]); i++;
+      }
+      ctx.bars = keep; }
+    ctx.meterAt = meterAt;   // Taktraster wie in der Datei (auch Taktwechsel und unvollständige Takte)
     if (!voices.length) throw new Error('Die Partitur enthält keine Noten.');
     // Schlüssel ohne Stimmzuordnung: der ersten Stimme der Notenzeile zuordnen
     ctx.clefs.forEach(c => { const v = voices.find(x => x.staff === c.staff) || voices[0]; c.voice = v.id; });

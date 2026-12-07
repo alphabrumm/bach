@@ -138,6 +138,7 @@ function clean(s) {
   s = s.replace(/\\(?:once\s*\\)?(?:override|revert)\s+[A-Za-z.-]+(?:\s*#'[\w-]+)*(?:\s*\.\s*[\w-]+)*(?:\s*=(?:\s*-?\d+(?:\.\d+)?(?=\s))?)?/g, ' ');   // Overrides: Eigenschaft weg, Wert fällt mit Scheme
   s = s.replace(/\\set\s+[A-Za-z.-]+\s*=\s*(?:"[^"]*"|\\(?!new\b|context\b)\w+)?/g, ' ');
   s = s.replace(/\\scaleDurations\s*#'\s*\(\s*(\d+)\s*\.\s*(\d+)\s*\)/g, ' \\times $1/$2 ');
+  s = s.replace(/(?<=[a-gsr',!?>])\\breve(?![A-Za-z])/g, '0');   // Doppelganze: Dauer 0 (siehe durTicks)
   s = s.replace(/\\scaleDurations\s+(\d+)\/(\d+)/g, ' \\times $1/$2 ');   // neuere Schreibweise   // z. B. 18/16 gegen 3/4 (Var. 26)
   s = stripTags(s);
   s = s.replace(/\\(times|tuplet)\s*(\d+\/\d+)\s*\{/g, '\\$1 $2 { ');   // \times2/3{e8 …}
@@ -271,7 +272,9 @@ class Parser {
       const oldRel = st.rel; st.rel = true; this.item(st); st.rel = oldRel; return;
     }
     if (tk === '\\key') { const nm = this.toks[this.i++], md = this.toks[this.i++].slice(1); this.ctx.key = this.ctx.key || parseKey(nm, md); return; }
-    if (tk === '\\time') { const [n, d] = this.toks[this.i++].split('/').map(Number); this.ctx.time = this.ctx.time || { num: n, den: d }; return; }
+    if ((tk === '\\cadenzaOn' || tk === '\\cadenzaOff') && !st.grace) { (this.ctx.cadenzas = this.ctx.cadenzas || []).push({ t: st.t, on: tk === '\\cadenzaOn', voice: st.voice }); return; }
+    if (tk === '\\time') { const [n, d] = this.toks[this.i++].split('/').map(Number); this.ctx.time = this.ctx.time || { num: n, den: d };
+      if (!st.grace && !st.skipTime) (this.ctx.meterChanges = this.ctx.meterChanges || []).push({ t: st.t, num: n, den: d }); return; }
     if (tk === '\\partial') { const m = /^(\d+)(\.*)(?:\*(\d+))?$/.exec(this.toks[this.i++]); this.ctx.partial = this.durTicks(+m[1], m[2].length) * (m[3] ? +m[3] : 1); return; }
     if (tk === '\\times' || tk === '\\tuplet') {
       let [a, b] = this.toks[this.i++].split('/').map(Number);
@@ -362,7 +365,7 @@ class Parser {
     const tk = this.toks[this.i++];
     if (tk === '{' || tk === '<<') { let d = 1; const o = tk, c = tk === '{' ? '}' : '>>'; while (d && this.i < this.toks.length) { const t = this.toks[this.i++]; if (t === o) d++; else if (t === c) d--; } }
   }
-  durTicks(d, dots) { let v = TPW / d, add = v; for (let k = 0; k < dots; k++) { add /= 2; v += add; } return v; }
+  durTicks(d, dots) { let v = d === 0 ? 2 * TPW : TPW / d, add = v; for (let k = 0; k < dots; k++) { add /= 2; v += add; } return v; }
   pitch(m, st) {
     const step = STEPS.indexOf(m[1]);
     const alter = { undefined: 0, is: 1, isis: 2, es: -1, eses: -2, s: -1 }[m[2]];
@@ -603,6 +606,13 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
   const measure = TPW * ctx.time.num / ctx.time.den;
   if (opts.clipLast) ctx.events.forEach(e => { const m0 = Math.floor(e.onset / measure + 1e-9); if (e.onset + e.ticks > (m0 + 1) * measure + 1e-6 && e.onset >= opts.clipLast - 1e-6) e.ticks = (m0 + 1) * measure - e.onset; });
   const shift = ctx.partial ? measure - ctx.partial : 0;
+  // Taktwechsel: Zeitpunkte (nach Auftakt-Verschiebung), doppelte und wirkungslose entfernen
+  const chg = [];
+  if (!opts.time && !(opts.from != null || opts.to != null)) (ctx.meterChanges || []).map(c => ({ t: c.t + (c.t > 1e-6 ? shift : 0), num: c.num, den: c.den })).sort((a, b) => a.t - b.t)
+    .forEach(c => { const prev = chg.length ? chg[chg.length - 1] : { t: 0, num: ctx.time.num, den: ctx.time.den };
+      if (Math.abs(prev.t - c.t) < 1e-6 && chg.length) { chg[chg.length - 1] = c; return; }
+      if (c.num * prev.den === prev.num * c.den && c.num === prev.num) return;
+      if (c.t > 1e-6) chg.push(c); });
   const ev = ctx.events.filter(e => e.voice !== 'g');
   ev.forEach(e => e.onset += shift);
   const ends = {};
@@ -611,20 +621,48 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
   const realEv = ev.filter(e => e.type !== 'space');
   const total = realEv.length ? Math.max(...realEv.map(e => e.onset + e.ticks)) : Math.max(...Object.values(ends));
   for (let i = ev.length - 1; i >= 0; i--) if (ev[i].type === 'space' && ev[i].onset >= total - 1e-6) ev.splice(i, 1);
-  const measures = Math.ceil(total / measure - 1e-6);
+  // Kadenzen (\cadenzaOn … \cadenzaOff): freie Abschnitte ohne Taktzählung; sie verlängern den Takt, in dem sie stehen
+  const cads = []; { const byV = {}; (ctx.cadenzas || []).forEach(c => (byV[c.voice] = byV[c.voice] || []).push(c));
+    Object.values(byV).forEach(list => { let open = null; list.sort((a, b) => a.t - b.t).forEach(c => { if (c.on) open = open ?? c.t; else if (open != null) { const f = open + shift, t2 = c.t + shift;
+      if (t2 > f + 1e-6 && !cads.some(x => Math.abs(x.from - f) < 1e-6)) cads.push({ from: f, to: t2 }); open = null; } }); });
+    cads.sort((a, b) => a.from - b.from); }
+  // Taktraster: Anfang jedes Takts (bars[k] = Beginn von Takt k+1); vorgegeben (MusicXML) oder aus den Taktwechseln
+  let bars = null, meters = [];
+  if (ctx.bars && !(opts.from != null || opts.to != null)) {
+    bars = ctx.bars.map((t, i) => i === 0 ? 0 : t + shift);
+    while (bars.length > 2 && bars[bars.length - 2] >= total - 1e-6) bars.pop();
+    if (bars[bars.length - 1] < total - 1e-6) { const L = bars.length > 1 ? bars[bars.length - 1] - bars[bars.length - 2] : measure; while (bars[bars.length - 1] < total - 1e-6) bars.push(bars[bars.length - 1] + L); }
+    meters = (ctx.meterAt || []).filter(c => c.m > 1).map(c => ({ m: c.m, num: c.num, den: c.den }));
+  } else if (chg.length || cads.length) {
+    bars = [0]; let len = measure, ci = 0, cur = { num: ctx.time.num, den: ctx.time.den };
+    while (bars[bars.length - 1] < total - 1e-6) {
+      const t = bars[bars.length - 1];
+      while (ci < chg.length && chg[ci].t <= t + 1e-6) { cur = chg[ci]; len = TPW * cur.num / cur.den; meters.push({ m: bars.length, num: cur.num, den: cur.den }); ci++; }
+      let end = t + len;
+      for (const c of cads) if (c.from >= t - 1e-6 && c.from < end - 1e-6) end += c.to - c.from;   // Kadenz im Takt: Takt wird länger
+      if (ci < chg.length && chg[ci].t < end - 1e-6 && chg[ci].t > t + 1e-6) end = chg[ci].t;   // Takt endet früher (unvollständiger Takt vor Taktwechsel)
+      bars.push(end);
+    }
+  }
+  if (bars && bars.length > 1 && bars.every((b, i) => Math.abs(b - i * measure) < 1e-6) && !meters.length) bars = null;   // regelmäßig: kein Raster nötig
+  const mIdx = t => { if (!bars) return Math.floor(t / measure + 1e-9); let lo = 0, hi = bars.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bars[mid] <= t + 1e-9) lo = mid; else hi = mid - 1; } return Math.min(lo, bars.length - 2); };
+  const mStartT = k => !bars ? k * measure : k < bars.length ? bars[k] : bars[bars.length - 1] + (k - bars.length + 1) * measure;   // k: 0-basiert
+  const mPos = t => { const k = mIdx(t); return k + (t - mStartT(k)) / ((mStartT(k + 1) - mStartT(k)) || measure); };
+  const measures = bars ? bars.length - 1 : Math.ceil(total / measure - 1e-6);
   const problems = [];
   // Taktstriche prüfen
-  ctx.barchecks.forEach(b => { const t = b.t + shift; if (Math.abs(t / measure - Math.round(t / measure)) > 1e-6) problems.push(`Taktstrich daneben: Stimme ${b.voice}, Takt ~${(t / measure + 1).toFixed(2)}`); });
-  voices.forEach(v => { if (Math.abs((ends[v.id] || 0) - total) > 1e-6) problems.push(`Stimme ${v.id} endet bei Takt ${((ends[v.id] || 0) / measure).toFixed(2)} statt ${(total / measure).toFixed(2)}`); });
+  const onBar = t => { const k = Math.round(mPos(t)); return Math.abs(mStartT(k) - t) < 1e-6; };
+  ctx.barchecks.forEach(b => { const t = b.t + shift; if (cads.some(c => t > c.from + 1e-6 && t < c.to - 1e-6)) return; if (!onBar(t)) problems.push(`Taktstrich daneben: Stimme ${b.voice}, Takt ~${(mPos(t) + 1).toFixed(2)}`); });
+  voices.forEach(v => { if (Math.abs((ends[v.id] || 0) - total) > 1e-6) problems.push(`Stimme ${v.id} endet bei Takt ${mPos(ends[v.id] || 0).toFixed(2)} statt ${mPos(total).toFixed(2)}`); });
   // Noten über Taktgrenzen: aufteilen (mit Haltebogen)
   const out = [];
   for (const e of ev) {
-    const m0 = Math.floor(e.onset / measure + 1e-9), m1 = Math.floor((e.onset + e.ticks) / measure - 1e-9);
+    const m0 = mIdx(e.onset), m1 = mIdx(e.onset + e.ticks - 1e-6);
     if (m0 === m1 || e.mrest || e.type === 'space' || e.ticks === 0) { out.push(e); continue; }
     problems.push(`Hinweis: Note über Taktstrich geteilt (Stimme ${e.voice}, Takt ${m0 + 1})`);
     let t = e.onset, rest = e.ticks, firstPart = true;
     while (rest > 1e-9) {
-      const room = Math.min(rest, (Math.floor(t / measure + 1e-9) + 1) * measure - t);
+      const room = Math.min(rest, mStartT(mIdx(t) + 1) - t);
       const d = ticksToDur(room);
       const part = Object.assign({}, e, { onset: t, ticks: room, dur: d[0], dots: d[1] });
       if (e.type === 'note') { if (!firstPart) part.tieEnd = true; if (rest - room > 1e-9) part.tieStart = true; else part.tieStart = e.tieStart; }
@@ -649,7 +687,7 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
   }
   const clefChanges = clefs.filter(c => c.t > 0 && !(staffClefs[c.staff - 1] === c.clef && c.t <= shift)).map(c => ({ staff: c.staff, voice: c.voice, t: c.t, shape: c.clef[0], line: c.clef[1] }));
   const repeats = [];
-  ctx.repeats.filter(r => r.voice === voices[0].id).forEach(r => repeats.push({ from: Math.round((r.from + shift) / measure) + 1, to: Math.round((r.to + shift) / measure) }));
+  ctx.repeats.filter(r => r.voice === voices[0].id).forEach(r => repeats.push({ from: Math.round(mPos(r.from + shift)) + 1, to: Math.round(mPos(r.to + shift)) }));
   // Kompaktes Format
   const voiceIdx = {}; const allVoices = [...new Set(out.map(e => e.voice))];
   allVoices.forEach(v => voiceIdx[v] = v);
@@ -667,7 +705,7 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
     piece: Object.assign({}, meta, {
       tpw: TPW, key: ctx.key, time: ctx.time, measureTicks: measure, pickup: ctx.partial || 0, measures, staffClefs,
       voices: voices.map(v => ({ id: v.id, staff: v.staff })), clefChanges, repeats, events,
-    }), problems,
+    }, bars ? { bars: bars.map(b => +b.toFixed(4)) } : {}, meters.length ? { meters } : {}), problems,
   };
 }
 function ticksToDur(t) {

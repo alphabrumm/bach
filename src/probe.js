@@ -48,13 +48,16 @@ function fifthsFor(k, name) {
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
 // Ausschnitt in gedruckten Taktnummern [A, B]
 function excerpt(P, A, B) {
-  const Mt = P.measureTicks, a = Math.max(1, internalM(P, A)), b = Math.min(P.measures, internalM(P, B));
+  const a = Math.max(1, internalM(P, A)), b = Math.min(P.measures, internalM(P, B));
   if (b < a) throw new Error('Der Taktausschnitt liegt außerhalb des Stücks.');
-  const t0 = (a - 1) * Mt, t1 = b * Mt, keepPick = a === 1 && P.pickup;
+  const t0 = barStart(P, a), t1 = barStart(P, b + 1), keepPick = a === 1 && P.pickup, ma = meterOf(P, a);
   const clefs = P.staffClefs.map(c => c.slice());
   (P.clefChanges || []).filter(c => c.t <= t0 + 1e-6).forEach(c => { clefs[c.staff - 1] = [c.shape, c.line]; });
   const events = P.events.filter(e => e.t >= t0 - 1e-6 && e.t < t1 - 1e-6).map(e => { const x = Object.assign({}, e, { t: +(e.t - t0).toFixed(4) }); if (x.t < 1e-6 && x.te) delete x.te; if (x.t + x.k > t1 - t0 + 1e-6) x.k = t1 - t0 - x.t; return x; });
-  return Object.assign({}, P, { events, measures: b - a + 1, pickup: keepPick ? P.pickup : 0, mOff: keepPick ? (P.mOff || 0) : printedM(P, a) - 1, staffClefs: clefs,
+  return Object.assign({}, P, { events, measures: b - a + 1, time: ma, measureTicks: TPW * ma.num / ma.den,
+    bars: P.bars ? Array.from({ length: b - a + 2 }, (_, i) => barStart(P, a + i) - t0) : undefined,
+    meters: (P.meters || []).filter(c => c.m > a && c.m <= b).map(c => Object.assign({}, c, { m: c.m - a + 1 })),
+    pickup: keepPick ? P.pickup : 0, mOff: keepPick ? (P.mOff || 0) : printedM(P, a) - 1, staffClefs: clefs,
     repeats: (P.repeats || []).filter(r => r.from >= a && r.to <= b).map(r => ({ from: r.from - a + 1, to: r.to - a + 1 })),
     clefChanges: (P.clefChanges || []).filter(c => c.t > t0 && c.t < t1).map(c => Object.assign({}, c, { t: c.t - t0 })) });
 }
@@ -182,13 +185,15 @@ async function snapFromVorlage(v) {
       const own = { keys: {}, beats: {}, beatsHR: {} }, Hv = V.harmonien;
       const cur = piece; setHarmRhythm(S0.hr); setupPiece(P);
       const per = Math.max(1, Math.round(MEASURE / HBEAT)), step = Math.max(1, Math.round(HBEAT / BEAT));   // Zählzeiten → Harmonie-Einheiten
+      const first = [0], cnt = [0];   // erste Einheit und Zahl der Einheiten je Takt (Taktwechsel)
+      for (let m = 1; m <= P.measures; m++) { cnt[m] = S0.hr === 'takt' ? 1 : Math.max(1, Math.round((barStart(P, m + 1) - barStart(P, m)) / HBEAT)); first[m] = m === 1 ? 0 : first[m - 1] + cnt[m - 1]; }
       setHarmRhythm(S.hr); if (cur) setupPiece(cur);
       const ks = (Hv.tonarten || []).map(t => ({ m: clampM(t.ab != null ? t.ab : 1), k: parseKeyName(t.tonart) })).filter(t => t.k).sort((x, y) => x.m - y.m);
       ks.forEach((t, i) => { const end = i + 1 < ks.length ? ks[i + 1].m - 1 : P.measures; for (let m = t.m; m <= end; m++) own.keys[m] = { tonic: t.k.tonic, minor: t.k.minor }; });
       (Hv.akkorde || []).forEach(c => { const root = PCS[String(c.grundton || '').toLowerCase()], q = ART_Q[String(c.art || '').toLowerCase()];
-        if (root == null || !q || c.takt == null) return; const u = Math.max(0, Math.min(per - 1, Math.floor(((+c.zaehlzeit || 1) - 1) / step)));
+        if (root == null || !q || c.takt == null) return; const mm = clampM(c.takt), u = Math.max(0, Math.min(cnt[mm] - 1, Math.floor(((+c.zaehlzeit || 1) - 1) / step)));
         const tgt = S0.hr === 'zz' || !S0.hr ? own.beats : (own.beatsHR[S0.hr] = own.beatsHR[S0.hr] || {});
-        tgt[(clampM(c.takt) - 1) * per + u] = { root, q }; });
+        tgt[first[mm] + u] = { root, q }; });
       if (Object.keys(own.keys).length || Object.keys(own.beats).length || Object.keys(own.beatsHR).length) snap.store['bach.harm.' + snap.stueck] = JSON.stringify(own);
     }
     if (Array.isArray(V.markierung) && V.markierung.length) { const a = clampM(V.markierung[0]), z = clampM(V.markierung[1] != null ? V.markierung[1] : V.markierung[0]); snap.ui.sel = [Math.min(a, z), Math.max(a, z)]; snap.ui.info = true; }
@@ -311,8 +316,9 @@ HOOK.prog = () => emit('verbindung-gespielt');
 HOOK.explain = (i, silent) => { if (!silent) emit('akkord-erklaert'); };
 HOOK.label = sec => { if (sec && sec.src === 'eigen') emit('beschriftung-gesetzt'); };
 HOOK.played = (from, end) => {
-  if (imQuiet || readonly || !model || end - from < MEASURE * 0.98) return;
-  const a = Math.floor(from / MEASURE + 1e-6) + 1, b = Math.ceil(end / MEASURE - 1e-6), P = piece;
+  if (imQuiet || readonly || !model) return;
+  const a = mOf(from), b = mOf(end - 1e-3), P = piece;
+  if (end - from < (mStart(a + 1) - mStart(a)) * 0.98) return;
   const snap = IMX.snap; if (!snap) return;
   const r = [printedM(P, a), printedM(P, b)];
   snap.gehoert = (snap.gehoert || []).filter(x => !(x[0] === r[0] && x[1] === r[1])).concat([r]).slice(-30);
@@ -358,7 +364,7 @@ async function navigate(snap) {
     await openPiece(snap.stueck);
     const sel = snap.ui && snap.ui.sel;
     if (sel && model && sel[0] >= 1 && sel[1] <= model.measures && sel[0] <= sel[1]) {
-      selRange = { a: sel[0], b: sel[1] }; selNote = null; playhead = (sel[0] - 1) * MEASURE;
+      selRange = { a: sel[0], b: sel[1] }; selNote = null; playhead = mStart(sel[0]);
       markSelection(); updateCursor();
       if (snap.ui.info !== false) showRangeInfo();
       const m = layout && layout.measures[sel[0]]; if (m) $('#scroller').scrollTop = Math.max(1, m.t + $('#page').offsetTop - 120);

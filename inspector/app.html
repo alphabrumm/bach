@@ -1595,6 +1595,7 @@ function clean(s) {
   s = s.replace(/\\(?:once\s*\\)?(?:override|revert)\s+[A-Za-z.-]+(?:\s*#'[\w-]+)*(?:\s*\.\s*[\w-]+)*(?:\s*=(?:\s*-?\d+(?:\.\d+)?(?=\s))?)?/g, ' ');   // Overrides: Eigenschaft weg, Wert fällt mit Scheme
   s = s.replace(/\\set\s+[A-Za-z.-]+\s*=\s*(?:"[^"]*"|\\(?!new\b|context\b)\w+)?/g, ' ');
   s = s.replace(/\\scaleDurations\s*#'\s*\(\s*(\d+)\s*\.\s*(\d+)\s*\)/g, ' \\times $1/$2 ');
+  s = s.replace(/(?<=[a-gsr',!?>])\\breve(?![A-Za-z])/g, '0');   // Doppelganze: Dauer 0 (siehe durTicks)
   s = s.replace(/\\scaleDurations\s+(\d+)\/(\d+)/g, ' \\times $1/$2 ');   // neuere Schreibweise   // z. B. 18/16 gegen 3/4 (Var. 26)
   s = stripTags(s);
   s = s.replace(/\\(times|tuplet)\s*(\d+\/\d+)\s*\{/g, '\\$1 $2 { ');   // \times2/3{e8 …}
@@ -1728,7 +1729,9 @@ class Parser {
       const oldRel = st.rel; st.rel = true; this.item(st); st.rel = oldRel; return;
     }
     if (tk === '\\key') { const nm = this.toks[this.i++], md = this.toks[this.i++].slice(1); this.ctx.key = this.ctx.key || parseKey(nm, md); return; }
-    if (tk === '\\time') { const [n, d] = this.toks[this.i++].split('/').map(Number); this.ctx.time = this.ctx.time || { num: n, den: d }; return; }
+    if ((tk === '\\cadenzaOn' || tk === '\\cadenzaOff') && !st.grace) { (this.ctx.cadenzas = this.ctx.cadenzas || []).push({ t: st.t, on: tk === '\\cadenzaOn', voice: st.voice }); return; }
+    if (tk === '\\time') { const [n, d] = this.toks[this.i++].split('/').map(Number); this.ctx.time = this.ctx.time || { num: n, den: d };
+      if (!st.grace && !st.skipTime) (this.ctx.meterChanges = this.ctx.meterChanges || []).push({ t: st.t, num: n, den: d }); return; }
     if (tk === '\\partial') { const m = /^(\d+)(\.*)(?:\*(\d+))?$/.exec(this.toks[this.i++]); this.ctx.partial = this.durTicks(+m[1], m[2].length) * (m[3] ? +m[3] : 1); return; }
     if (tk === '\\times' || tk === '\\tuplet') {
       let [a, b] = this.toks[this.i++].split('/').map(Number);
@@ -1819,7 +1822,7 @@ class Parser {
     const tk = this.toks[this.i++];
     if (tk === '{' || tk === '<<') { let d = 1; const o = tk, c = tk === '{' ? '}' : '>>'; while (d && this.i < this.toks.length) { const t = this.toks[this.i++]; if (t === o) d++; else if (t === c) d--; } }
   }
-  durTicks(d, dots) { let v = TPW / d, add = v; for (let k = 0; k < dots; k++) { add /= 2; v += add; } return v; }
+  durTicks(d, dots) { let v = d === 0 ? 2 * TPW : TPW / d, add = v; for (let k = 0; k < dots; k++) { add /= 2; v += add; } return v; }
   pitch(m, st) {
     const step = STEPS.indexOf(m[1]);
     const alter = { undefined: 0, is: 1, isis: 2, es: -1, eses: -2, s: -1 }[m[2]];
@@ -2060,6 +2063,13 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
   const measure = TPW * ctx.time.num / ctx.time.den;
   if (opts.clipLast) ctx.events.forEach(e => { const m0 = Math.floor(e.onset / measure + 1e-9); if (e.onset + e.ticks > (m0 + 1) * measure + 1e-6 && e.onset >= opts.clipLast - 1e-6) e.ticks = (m0 + 1) * measure - e.onset; });
   const shift = ctx.partial ? measure - ctx.partial : 0;
+  // Taktwechsel: Zeitpunkte (nach Auftakt-Verschiebung), doppelte und wirkungslose entfernen
+  const chg = [];
+  if (!opts.time && !(opts.from != null || opts.to != null)) (ctx.meterChanges || []).map(c => ({ t: c.t + (c.t > 1e-6 ? shift : 0), num: c.num, den: c.den })).sort((a, b) => a.t - b.t)
+    .forEach(c => { const prev = chg.length ? chg[chg.length - 1] : { t: 0, num: ctx.time.num, den: ctx.time.den };
+      if (Math.abs(prev.t - c.t) < 1e-6 && chg.length) { chg[chg.length - 1] = c; return; }
+      if (c.num * prev.den === prev.num * c.den && c.num === prev.num) return;
+      if (c.t > 1e-6) chg.push(c); });
   const ev = ctx.events.filter(e => e.voice !== 'g');
   ev.forEach(e => e.onset += shift);
   const ends = {};
@@ -2068,20 +2078,48 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
   const realEv = ev.filter(e => e.type !== 'space');
   const total = realEv.length ? Math.max(...realEv.map(e => e.onset + e.ticks)) : Math.max(...Object.values(ends));
   for (let i = ev.length - 1; i >= 0; i--) if (ev[i].type === 'space' && ev[i].onset >= total - 1e-6) ev.splice(i, 1);
-  const measures = Math.ceil(total / measure - 1e-6);
+  // Kadenzen (\cadenzaOn … \cadenzaOff): freie Abschnitte ohne Taktzählung; sie verlängern den Takt, in dem sie stehen
+  const cads = []; { const byV = {}; (ctx.cadenzas || []).forEach(c => (byV[c.voice] = byV[c.voice] || []).push(c));
+    Object.values(byV).forEach(list => { let open = null; list.sort((a, b) => a.t - b.t).forEach(c => { if (c.on) open = open ?? c.t; else if (open != null) { const f = open + shift, t2 = c.t + shift;
+      if (t2 > f + 1e-6 && !cads.some(x => Math.abs(x.from - f) < 1e-6)) cads.push({ from: f, to: t2 }); open = null; } }); });
+    cads.sort((a, b) => a.from - b.from); }
+  // Taktraster: Anfang jedes Takts (bars[k] = Beginn von Takt k+1); vorgegeben (MusicXML) oder aus den Taktwechseln
+  let bars = null, meters = [];
+  if (ctx.bars && !(opts.from != null || opts.to != null)) {
+    bars = ctx.bars.map((t, i) => i === 0 ? 0 : t + shift);
+    while (bars.length > 2 && bars[bars.length - 2] >= total - 1e-6) bars.pop();
+    if (bars[bars.length - 1] < total - 1e-6) { const L = bars.length > 1 ? bars[bars.length - 1] - bars[bars.length - 2] : measure; while (bars[bars.length - 1] < total - 1e-6) bars.push(bars[bars.length - 1] + L); }
+    meters = (ctx.meterAt || []).filter(c => c.m > 1).map(c => ({ m: c.m, num: c.num, den: c.den }));
+  } else if (chg.length || cads.length) {
+    bars = [0]; let len = measure, ci = 0, cur = { num: ctx.time.num, den: ctx.time.den };
+    while (bars[bars.length - 1] < total - 1e-6) {
+      const t = bars[bars.length - 1];
+      while (ci < chg.length && chg[ci].t <= t + 1e-6) { cur = chg[ci]; len = TPW * cur.num / cur.den; meters.push({ m: bars.length, num: cur.num, den: cur.den }); ci++; }
+      let end = t + len;
+      for (const c of cads) if (c.from >= t - 1e-6 && c.from < end - 1e-6) end += c.to - c.from;   // Kadenz im Takt: Takt wird länger
+      if (ci < chg.length && chg[ci].t < end - 1e-6 && chg[ci].t > t + 1e-6) end = chg[ci].t;   // Takt endet früher (unvollständiger Takt vor Taktwechsel)
+      bars.push(end);
+    }
+  }
+  if (bars && bars.length > 1 && bars.every((b, i) => Math.abs(b - i * measure) < 1e-6) && !meters.length) bars = null;   // regelmäßig: kein Raster nötig
+  const mIdx = t => { if (!bars) return Math.floor(t / measure + 1e-9); let lo = 0, hi = bars.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bars[mid] <= t + 1e-9) lo = mid; else hi = mid - 1; } return Math.min(lo, bars.length - 2); };
+  const mStartT = k => !bars ? k * measure : k < bars.length ? bars[k] : bars[bars.length - 1] + (k - bars.length + 1) * measure;   // k: 0-basiert
+  const mPos = t => { const k = mIdx(t); return k + (t - mStartT(k)) / ((mStartT(k + 1) - mStartT(k)) || measure); };
+  const measures = bars ? bars.length - 1 : Math.ceil(total / measure - 1e-6);
   const problems = [];
   // Taktstriche prüfen
-  ctx.barchecks.forEach(b => { const t = b.t + shift; if (Math.abs(t / measure - Math.round(t / measure)) > 1e-6) problems.push(`Taktstrich daneben: Stimme ${b.voice}, Takt ~${(t / measure + 1).toFixed(2)}`); });
-  voices.forEach(v => { if (Math.abs((ends[v.id] || 0) - total) > 1e-6) problems.push(`Stimme ${v.id} endet bei Takt ${((ends[v.id] || 0) / measure).toFixed(2)} statt ${(total / measure).toFixed(2)}`); });
+  const onBar = t => { const k = Math.round(mPos(t)); return Math.abs(mStartT(k) - t) < 1e-6; };
+  ctx.barchecks.forEach(b => { const t = b.t + shift; if (cads.some(c => t > c.from + 1e-6 && t < c.to - 1e-6)) return; if (!onBar(t)) problems.push(`Taktstrich daneben: Stimme ${b.voice}, Takt ~${(mPos(t) + 1).toFixed(2)}`); });
+  voices.forEach(v => { if (Math.abs((ends[v.id] || 0) - total) > 1e-6) problems.push(`Stimme ${v.id} endet bei Takt ${mPos(ends[v.id] || 0).toFixed(2)} statt ${mPos(total).toFixed(2)}`); });
   // Noten über Taktgrenzen: aufteilen (mit Haltebogen)
   const out = [];
   for (const e of ev) {
-    const m0 = Math.floor(e.onset / measure + 1e-9), m1 = Math.floor((e.onset + e.ticks) / measure - 1e-9);
+    const m0 = mIdx(e.onset), m1 = mIdx(e.onset + e.ticks - 1e-6);
     if (m0 === m1 || e.mrest || e.type === 'space' || e.ticks === 0) { out.push(e); continue; }
     problems.push(`Hinweis: Note über Taktstrich geteilt (Stimme ${e.voice}, Takt ${m0 + 1})`);
     let t = e.onset, rest = e.ticks, firstPart = true;
     while (rest > 1e-9) {
-      const room = Math.min(rest, (Math.floor(t / measure + 1e-9) + 1) * measure - t);
+      const room = Math.min(rest, mStartT(mIdx(t) + 1) - t);
       const d = ticksToDur(room);
       const part = Object.assign({}, e, { onset: t, ticks: room, dur: d[0], dots: d[1] });
       if (e.type === 'note') { if (!firstPart) part.tieEnd = true; if (rest - room > 1e-9) part.tieStart = true; else part.tieStart = e.tieStart; }
@@ -2106,7 +2144,7 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
   }
   const clefChanges = clefs.filter(c => c.t > 0 && !(staffClefs[c.staff - 1] === c.clef && c.t <= shift)).map(c => ({ staff: c.staff, voice: c.voice, t: c.t, shape: c.clef[0], line: c.clef[1] }));
   const repeats = [];
-  ctx.repeats.filter(r => r.voice === voices[0].id).forEach(r => repeats.push({ from: Math.round((r.from + shift) / measure) + 1, to: Math.round((r.to + shift) / measure) }));
+  ctx.repeats.filter(r => r.voice === voices[0].id).forEach(r => repeats.push({ from: Math.round(mPos(r.from + shift)) + 1, to: Math.round(mPos(r.to + shift)) }));
   // Kompaktes Format
   const voiceIdx = {}; const allVoices = [...new Set(out.map(e => e.voice))];
   allVoices.forEach(v => voiceIdx[v] = v);
@@ -2124,7 +2162,7 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
     piece: Object.assign({}, meta, {
       tpw: TPW, key: ctx.key, time: ctx.time, measureTicks: measure, pickup: ctx.partial || 0, measures, staffClefs,
       voices: voices.map(v => ({ id: v.id, staff: v.staff })), clefChanges, repeats, events,
-    }), problems,
+    }, bars ? { bars: bars.map(b => +b.toFixed(4)) } : {}, meters.length ? { meters } : {}), problems,
   };
 }
 function ticksToDur(t) {
@@ -2188,7 +2226,7 @@ const MX = (() => {
     // Taktlängen: aus der ersten Stimme (alle Stimmen laufen parallel)
     const nMeasures = Math.max(...parts.map(p => kids(p, 'measure').length));
     const mLen = new Array(nMeasures).fill(0);
-    let staffBase = 0, timeWarned = false, modeGiven = false;
+    let staffBase = 0, modeGiven = false, curTime = null; const meterAt = [];   // Taktwechsel (Takt, Taktart) aus der ersten Stimme
     parts.forEach((part, pi) => {
       const measures = kids(part, 'measure');
       let div = 1, staves = 1, start = 0;
@@ -2207,7 +2245,7 @@ const MX = (() => {
             const ti = kid(el, 'time');
             if (ti) { const t = { num: num(ti, 'beats', 4), den: num(ti, 'beat-type', 4) };
               if (!ctx.time) ctx.time = t;
-              else if ((t.num !== ctx.time.num || t.den !== ctx.time.den) && !timeWarned) { timeWarned = true; problems.push(`Taktwechsel ab Takt ${mi + 1} wird nicht dargestellt (die App kennt eine Taktart je Stück).`); } }
+              if (pi === 0 && (!curTime || t.num !== curTime.num || t.den !== curTime.den)) { if (curTime) meterAt.push({ m: mi + 1, num: t.num, den: t.den }); curTime = t; } }
             kids(el, 'clef').forEach(c => {
               const sn = +(c.getAttribute('number') || 1), name = clefName(txt(c, 'sign', 'G'), num(c, 'line', 2));
               ctx.clefs.push({ voice: '*', staff: staffBase + sn, t: mi === 0 && cur === 0 ? -1 : mStart + cur, clef: name });
@@ -2269,7 +2307,7 @@ const MX = (() => {
           }
         }
         maxT = Math.max(maxT, cur);
-        if (pi === 0) mLen[mi] = maxT || (ctx.time ? TPW * ctx.time.num / ctx.time.den : TPW);
+        if (pi === 0) mLen[mi] = maxT || (curTime ? TPW * curTime.num / curTime.den : TPW);
         // weitere Stimmen richten ihre Taktanfänge an der ersten Stimme aus
         start = mStart + (pi === 0 ? mLen[mi] : maxT);
       });
@@ -2282,6 +2320,16 @@ const MX = (() => {
     // Auftakt: erster Takt kürzer als die Taktart
     if (mLen[0] > 0 && mLen[0] < MT - 1e-6) ctx.partial = mLen[0];
     ctx.repeats = ctx.repeats.filter(r => r.to != null);
+    // zweigeteilte Takte (Wiederholungszeichen mitten im Takt) wieder zusammenfügen, damit die Taktzahlen dem Druck entsprechen
+    { const lenAt = i => { let t = ctx.time; meterAt.forEach(c => { if (c.m <= i + 1) t = c; }); return TPW * t.num / t.den; };
+      const keep = [0]; let i = 0;
+      while (i < nMeasures) {
+        if (i > 0 && mLen[i] < lenAt(i) - 1e-6 && i + 1 < nMeasures && Math.abs(mLen[i] + mLen[i + 1] - lenAt(i)) < 1e-6 && !meterAt.some(c => c.m === i + 2)) {
+          meterAt.forEach(c => { if (c.m > i + 1) c.m--; }); ctx.bars0Merged = (ctx.bars0Merged || 0) + 1; keep.push(partStarts[i + 2]); i += 2; continue; }
+        keep.push(partStarts[i + 1]); i++;
+      }
+      ctx.bars = keep; }
+    ctx.meterAt = meterAt;   // Taktraster wie in der Datei (auch Taktwechsel und unvollständige Takte)
     if (!voices.length) throw new Error('Die Partitur enthält keine Noten.');
     // Schlüssel ohne Stimmzuordnung: der ersten Stimme der Notenzeile zuordnen
     ctx.clefs.forEach(c => { const v = voices.find(x => x.staff === c.staff) || voices[0]; c.voice = v.id; });
@@ -2353,6 +2401,23 @@ function setHarmRhythm(mode) { HR_MODE = ['zz', 'halb', 'takt'].includes(mode) ?
 function harmRhythmModes() { const per = Math.round(MEASURE / BEAT); return ['zz'].concat(per % 2 === 0 && per >= 4 ? ['halb'] : [], per > 1 ? ['takt'] : []); }
 // Zählzeit, auf der eine Harmonie beginnt (für Beschriftungen wie „Zählzeit 3“)
 function hbZz(bt) { return bt.beat * Math.max(1, Math.round(HBEAT / BEAT)) + 1; }
+// Taktraster: bei Taktwechseln stehen die Taktanfänge in piece.bars (bars[k] = Beginn von Takt k+1), sonst gleich lange Takte
+function barStart(P, m) {   // Beginn von Takt m (ab 1) in Ticks
+  const B = P && P.bars, L = P ? P.measureTicks : MEASURE;
+  if (!B) return (m - 1) * L;
+  if (m < 1) return (m - 1) * L;
+  if (m - 1 < B.length) return B[m - 1];
+  return B[B.length - 1] + (m - B.length) * (B.length > 1 ? B[B.length - 1] - B[B.length - 2] : L);
+}
+function barOf(P, t) {   // Takt (ab 1) zum Zeitpunkt t
+  const B = P && P.bars;
+  if (!B) return Math.floor(t / (P ? P.measureTicks : MEASURE) + 1e-6) + 1;
+  if (t < 0) return 1;
+  let lo = 0, hi = B.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (B[mid] <= t + 1e-6) lo = mid; else hi = mid - 1; }
+  return Math.min(lo, Math.max(0, B.length - 2)) + 1;
+}
+function meterOf(P, m) { let t = P.time; (P.meters || []).forEach(c => { if (c.m <= m) t = c; }); return { num: t.num, den: t.den }; }
+const mStart = m => barStart(PIECE, m), mOf = t => barOf(PIECE, t), mLen = m => barStart(PIECE, m + 1) - barStart(PIECE, m);
 const STEP_NAMES = 'cdefgab';
 const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6], FLAT_ORDER = [6, 2, 5, 1, 4, 0, 3];
 
@@ -2395,8 +2460,8 @@ function buildModel(piece) {
       tieStart: !!e.ts, tieEnd: !!e.te, forced: !!e.fo, cautionary: !!e.ca, chord: e.c || null, tuplet: e.tu || null, orn: e.o || null, mrest: !!e.mr,
       grace: e.g || null };
     if (type === 'note') Object.assign(o, { midi: e.m, step: e.st, alter: e.al, oct: e.oc, pc: ((e.m % 12) + 12) % 12 });
-    o.measure = Math.floor(o.onset / MEASURE + 1e-9) + 1;
-    o.pos = o.onset - (o.measure - 1) * MEASURE;
+    o.measure = mOf(o.onset);
+    o.pos = o.onset - mStart(o.measure);
     events.push(o); if (type === 'note' && !o.grace) notes.push(o);
   });
   // Vorschläge der folgenden Hauptnote derselben Stimme zuordnen
@@ -2453,7 +2518,7 @@ function analyzeKeys(model) {
     for (let d = -span; d <= span; d++) {
       const mm = m + d; if (mm < 1 || mm > M) continue;
       const w = d === 0 ? 1 : 0.45;
-      pcHist(model.notes, (mm - 1) * MEASURE, mm * MEASURE).forEach((x, i) => h[i] += w * x);
+      pcHist(model.notes, mStart(mm), mStart(mm + 1)).forEach((x, i) => h[i] += w * x);
     }
     const row = [];
     for (let t = 0; t < 12; t++) {
@@ -2666,17 +2731,21 @@ function applyOwn(model, H, ov) {
   return H;
 }
 function harmonize(model, keys) {
-  const beats = [], perMeasure = Math.round(MEASURE / HBEAT);
+  // Harmonien je Takt; bei Taktwechseln hat ein Takt entsprechend mehr oder weniger Einheiten (mFirst: erste Einheit je Takt)
+  const beats = [], perMeasure = Math.round(MEASURE / HBEAT), mFirst = [];
   for (let m = 1; m <= model.measures; m++) {
-    for (let b = 0; b < perMeasure; b++) {
-      const from = (m - 1) * MEASURE + b * HBEAT, to = from + HBEAT;
+    const m0 = mStart(m), len = mLen(m), per = HR_MODE === 'takt' ? 1 : Math.max(1, Math.round(len / HBEAT)), step = len / per;
+    mFirst.push(beats.length);
+    for (let b = 0; b < per; b++) {
+      const from = m0 + b * step, to = from + step;
       const key = keys[m - 1];
       const ch = detectChord(model, from, to, key);
       if (ch) { ch.roman = chordRoman(ch, key); ch.func = functionLabel(ch, key); ch.name = chordName(ch, model, from, to); ch.quality = QUALITY_TEXT[ch.q]; }
       beats.push({ measure: m, beat: b, from, to, key, chord: ch });
     }
   }
-  return { keys, beats, perMeasure };
+  mFirst.push(beats.length);
+  return { keys, beats, perMeasure, mFirst };
 }
 const sameKey = (x, y) => x.tonic === y.tonic && x.minor === y.minor;
 // Basston einer Zählzeit: tiefster Ton, der zu Beginn klingt (sonst der tiefste im Schlag)
@@ -2739,7 +2808,7 @@ function analyzeHarmony(model, ov) {
       const end = R.b === keys.length - 1 ? R.b : R.b + 1;   // Kadenz darf im ersten Schlag danach landen
       const prev = regions[r - 1].k;
       if (r === regions.length - 1 && sameKey(R.k, pieceKey(model.piece)) && R.b === keys.length - 1) continue;   // Schluss in der Grundtonart
-      const arr = cadences(H.beats, R.k, R.a * pm - pm, end * pm + pm - 1);
+      const F = H.mFirst, arr = cadences(H.beats, R.k, F[Math.max(0, R.a - 1)] - (R.a ? 0 : pm), F[Math.min(F.length - 1, end + 1)] - 1);
       // Ausweichung, wenn innerhalb einer Phrase (4 Takte) schon wieder eine Kadenz in der alten Tonart folgt
       const L = (pm === 1 ? 8 : 4) * pm;
       if (arr.some(j => !cadences(H.beats, prev, j + 1, j + L).length)) continue;
@@ -2819,6 +2888,8 @@ function buildMEI(model, harmony, opts) {
   for (let m = 1; m <= model.measures; m++) {
     let attrs = '';
     if (m === 1 && P.pickup) attrs += ' metcon="false"';
+    const mc = (P.meters || []).find(c => c.m === m); if (mc) out.push(`<scoreDef meter.count="${mc.num}" meter.unit="${mc.den}"/>`);
+    else if (P.bars && m > 1 && Math.abs(mLen(m) - TPW * meterOf(P, m).num / meterOf(P, m).den) > 1e-6) attrs += ' metcon="false"';
     if (repStart.has(m) && m > 1) attrs += ' left="rptstart"';
     if (repEnd.has(m)) attrs += ' right="rptend"'; else if (m === model.measures) attrs += ' right="end"';
     out.push(`<measure n="${opts.mOff != null ? m + opts.mOff : measureLabel(m)}" xml:id="m${m}"${attrs}>`);
@@ -2828,7 +2899,7 @@ function buildMEI(model, harmony, opts) {
         const evs = model.events.filter(e => e.voice === v && e.measure === m).sort((a, b) => a.onset - b.onset || (b.grace ? 1 : 0) - (a.grace ? 1 : 0));
         if (!evs.length && v.includes('.')) return;
         out.push(`<layer n="${li + 1}">`);
-        const clefs = (P.clefChanges || []).filter(c => c.voice === v.split('.')[0] && c.t > (m - 1) * MEASURE - 1e-6 && c.t < m * MEASURE - 1e-6 && !v.includes('.'));
+        const clefs = (P.clefChanges || []).filter(c => c.voice === v.split('.')[0] && c.t > mStart(m) - 1e-6 && c.t < mStart(m + 1) - 1e-6 && !v.includes('.'));
         out.push(layerXML(evs, clefs, opts));
         out.push('</layer>');
       });
@@ -2843,19 +2914,19 @@ function buildMEI(model, harmony, opts) {
       else if (n.orn === 'fermata') out.push(`<fermata startid="#${sid}" place="${n.role === 3 ? 'below' : 'above'}"/>`);
     });
     if (opts.harm) {
-      const per = harmony.perMeasure, shift = P.pickup ? MEASURE - P.pickup : 0;
+      const F = harmony.mFirst, i0 = F ? F[m - 1] : (m - 1) * harmony.perMeasure, i1 = F ? F[m] : m * harmony.perMeasure, shift = P.pickup ? MEASURE - P.pickup : 0;
       const bassStaff = staffs[staffs.length - 1];
-      for (let b = 0; b < per; b++) {
-        const bt = harmony.beats[(m - 1) * per + b];
+      for (let i = i0; i < i1; i++) {
+        const bt = harmony.beats[i], b = i - i0;
         if (!bt || !bt.chord) continue;
-        if (m === 1 && P.pickup && b * HBEAT < shift - 1e-6) continue;
-        const prev = harmony.beats[(m - 1) * per + b - 1];
+        if (m === 1 && P.pickup && bt.from - mStart(1) < shift - 1e-6) continue;
+        const prev = harmony.beats[i - 1];
         const keyChanged = !prev || prev.key.tonic !== bt.key.tonic || prev.key.minor !== bt.key.minor;
         const L = c => (opts.func ? c.func : c.roman).replace(/ \(picardische Terz\)/, '');
         if (!keyChanged && !bt.chord.own && prev && prev.chord && !prev.chord.own && L(prev.chord) === L(bt.chord)) continue;
         const txt = (keyChanged ? keyShort(bt.key) + ': ' : '') + L(bt.chord);
-        const pos = b * HBEAT - (m === 1 ? shift : 0);
-        out.push(`<harm xml:id="h${m}_${b}" staff="${bassStaff}" tstamp="${+(1 + pos / UNIT).toFixed(3)}" place="below">${esc(txt)}</harm>`);
+        const pos = bt.from - mStart(m) - (m === 1 ? shift : 0);
+        out.push(`<harm xml:id="h${m}_${b}" staff="${bassStaff}" tstamp="${+(1 + pos / (P.meters ? TPW / meterOf(P, m).den : UNIT)).toFixed(3)}" place="below">${esc(txt)}</harm>`);
       }
     }
     out.push('</measure>');
@@ -2867,7 +2938,7 @@ function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 function durAttr(e) { return `dur="${e.dur}"${e.dots ? ` dots="${e.dots}"` : ''}`; }
 function layerXML(evs, clefs, opts) {
   // Ganztaktpause
-  if (evs.length && evs.every(e => e.type === 'rest' && e.mrest) && Math.abs(evs.reduce((a, e) => a + e.ticks, 0) - MEASURE) < 1e-6) return `<mRest xml:id="${evs[0].id}"/>`;
+  if (evs.length && evs.every(e => e.type === 'rest' && e.mrest) && Math.abs(evs.reduce((a, e) => a + e.ticks, 0) - mLen(evs[0].measure)) < 1e-6) return `<mRest xml:id="${evs[0].id}"/>`;
   // Einheiten: Einzelereignis, Akkord, Triole
   const units = [];
   for (let i = 0; i < evs.length; i++) {
@@ -2888,7 +2959,7 @@ function layerXML(evs, clefs, opts) {
   const flush = () => { if (!beam) return; if (beam.length > 1) out.push(`<beam>${beam.map(u => unitXML(u, opts)).join('')}</beam>`); else out.push(unitXML(beam[0], opts)); beam = null; };
   for (const u of units) {
     while (clefIdx < clefs.length && clefs[clefIdx].t <= u.onset + 1e-6) { flush(); out.push(`<clef shape="${clefs[clefIdx].shape}" line="${clefs[clefIdx].line}"/>`); clefIdx++; }
-    const bt = Math.floor((u.onset % MEASURE) / BEAT + 1e-9), btEnd = Math.floor(((u.end - 1e-6) % MEASURE) / BEAT + 1e-9);
+    const m0 = mStart(u.events[0].measure), bt = Math.floor((u.onset - m0) / BEAT + 1e-9), btEnd = Math.floor((u.end - 1e-6 - m0) / BEAT + 1e-9);
     if (u.beamable && bt === btEnd) {
       if (beam && beam.bt === bt) beam.push(u); else { flush(); beam = [u]; beam.bt = bt; }
     } else { flush(); out.push(unitXML(u, opts)); }
@@ -3521,7 +3592,7 @@ async function openPiece(id) {
     piece = p;
     model = buildModel(piece); computeAccidentals(model); loadOwn(id); harmony = analyzeHarmony(model, own);
     playable = model.notes.filter(n => !n.tieEnd).sort((a, b) => a.onset - b.onset || a.role - b.role);
-    TOTAL = model.measures * MEASURE;
+    TOTAL = mStart(model.measures + 1);
     VOICE_NAMES = model.voiceCount === 2 ? { 1: 'Oberstimme', 3: 'Unterstimme' } : { 1: 'Sopran', 2: 'Alt', 4: 'Tenor', 3: 'Bass' };
     loadSections(id); buildChips(); syncPanel();
     playhead = piece.pickup ? MEASURE - piece.pickup : 0;
@@ -3639,11 +3710,11 @@ function computeLayout() {
   for (let n = 1; n <= model.measures; n++) {
     const m = measures[n]; if (!m) continue;
     const pts = sysPts[m.sys];
-    const t0 = (n - 1) * MEASURE;
-    const inner = [...firstX.entries()].filter(([t]) => t >= t0 && t < t0 + MEASURE).sort((a, b) => a[0] - b[0]);
+    const t0 = mStart(n), t1 = mStart(n + 1);
+    const inner = [...firstX.entries()].filter(([t]) => t >= t0 && t < t1).sort((a, b) => a[0] - b[0]);
     if (!inner.length || inner[0][0] !== t0) pts.push({ t: t0, x: m.l + 12 });
     inner.forEach(([t, x]) => pts.push({ t, x }));
-    pts.push({ t: t0 + MEASURE - 0.001, x: m.r - 6 });
+    pts.push({ t: t1 - 0.001, x: m.r - 6 });
   }
   sysPts.forEach(p => { p.sort((a, b) => a.t - b.t); for (let i = 1; i < p.length; i++) if (p[i].x < p[i - 1].x) p[i].x = p[i - 1].x; });
   layout = { systems, measures, heads, sysPts };
@@ -3651,7 +3722,7 @@ function computeLayout() {
 function tickToPos(t) {
   if (!layout) return null;
   t = Math.max(0, Math.min(TOTAL - 0.01, t));
-  const m = layout.measures[Math.floor(t / MEASURE) + 1]; if (!m) return null;
+  const m = layout.measures[mOf(t)]; if (!m) return null;
   const pts = layout.sysPts[m.sys];
   let x = pts[0].x;
   for (let i = 0; i < pts.length - 1; i++) if (t >= pts[i].t && t <= pts[i + 1].t) {
@@ -3801,10 +3872,10 @@ function toggleInfo() {
       }
       const changed = a !== selRange.a || b !== selRange.b;
       selRange = { a, b };
-      if (changed) { playhead = (a - 1) * MEASURE; updateCursor(); }
+      if (changed) { playhead = mStart(a); updateCursor(); }
       markSelection();
       if (changed && infoShown()) showRangeInfo();
-      if (changed && loopOn && playing) startPlayback((a - 1) * MEASURE);
+      if (changed && loopOn && playing) startPlayback(mStart(a));
       requestAnimationFrame(keepSelectionVisible);
     };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
@@ -3936,7 +4007,7 @@ function keyWhy(bt) {
   let a = bt.measure - 1, b = a; while (a > 0 && same(ks[a - 1], K)) a--; while (b < ks.length - 1 && same(ks[b + 1], K)) b++;
   const home = same(K, pieceKey(piece)), span = a === b ? `Takt ${mLabel(a + 1)}` : `Takte ${mLabel(a + 1)}–${mLabel(b + 1)}`;
   if (a === 0 && home) return `Grundtonart des Stücks (Vorzeichnung). Sie gilt, bis eine andere Tonart durch eine Kadenz bestätigt wird.`;
-  const cad = cadences(harmony.beats, K, a * pm, Math.min(ks.length, b + 2) * pm - 1).map(j => mLabel(harmony.beats[j].measure));
+  const cad = cadences(harmony.beats, K, harmony.mFirst ? harmony.mFirst[a] : a * pm, (harmony.mFirst ? harmony.mFirst[Math.min(ks.length, b + 2)] : Math.min(ks.length, b + 2) * pm) - 1).map(j => mLabel(harmony.beats[j].measure));
   const uniq = [...new Set(cad)];
   let t = `Die Töne der ${span} passen am besten zu ${keyName(K)}. `;
   if (uniq.length) t += `Bestätigt durch eine Kadenz (Dominante → Tonika mit Grundton im Bass) in Takt ${uniq.slice(0, 4).join(', ')}${uniq.length > 4 ? ' …' : ''}; danach folgt nicht gleich wieder eine Kadenz in der vorigen Tonart.`;
@@ -4083,7 +4154,7 @@ function toggleBeatExplain(i, silent) { if (PROBE && S.explainLock) return;   //
 // Analyse-Fenster: welcher markierte Takt ist „aktuell“? Der des Abspielkopfs, sonst der erste
 let shownCur = null, infoMode = null;
 function analysisMeasure() {
-  const t = playing ? curTick() : playhead, m = Math.floor(t / MEASURE + 1e-6) + 1;
+  const t = playing ? curTick() : playhead, m = mOf(t);
   return m >= selRange.a && m <= selRange.b ? m : selRange.a;
 }
 function refreshAnalysis() {
@@ -4140,9 +4211,9 @@ function showRangeInfo() {
   openInfo(h, act => {
     if (ownAct(act)) return;
     if (sec && sectionAct(sec, act)) return;
-    if (act === 'play') { if (playing) stopPlayback(); else { loopOn = false; startPlayback((a - 1) * MEASURE, b * MEASURE); } }
-    if (act === 'loop') { loopOn = !loopOn; if (loopOn) startPlayback((a - 1) * MEASURE); else stopPlayback(); showRangeInfo(); }
-    if (act === 'from') { loopOn = false; startPlayback((a - 1) * MEASURE); }
+    if (act === 'play') { if (playing) stopPlayback(); else { loopOn = false; startPlayback(mStart(a), mStart(b + 1)); } }
+    if (act === 'loop') { loopOn = !loopOn; if (loopOn) startPlayback(mStart(a)); else stopPlayback(); showRangeInfo(); }
+    if (act === 'from') { loopOn = false; startPlayback(mStart(a)); }
     if (act === 'clear') { clearSelection(); }
     if (act === 'nlx') { selNote = null; markSelection(); showRangeInfo(); return; }
     if (act === 'nlhear' && selNote) { const n = selNote; audio.ensure(); if (n.grace) audio.note(n.midi, audio.now() + 0.02, 0.4, 0.8, n.role); else playOrnamented(n, audio.now() + 0.02, Math.min(2.5, n.playTicks * spt()) || 0.6, 0.8); return; }
@@ -4205,8 +4276,8 @@ function selectMeasure(m) {
     clearTimeout(markTimer);
     markTimer = setTimeout(() => { endMarkMode(); markSelection(); if ($('#info').classList.contains('show') && selRange && selRange.a === selRange.b) showRangeInfo(); }, 2000);
   }
-  if (playing && loopOn) startPlayback((selRange.a - 1) * MEASURE);
-  playhead = (selRange.a - 1) * MEASURE;
+  if (playing && loopOn) startPlayback(mStart(selRange.a));
+  playhead = mStart(selRange.a);
   markSelection(); updateCursor(); showRangeInfo();
 }
 function endMarkMode() { markAnchor = null; markUntil = 0; clearTimeout(markTimer); }
@@ -4312,7 +4383,7 @@ function addSection(a, b) {
 }
 function selectSection(sec) {
   endMarkMode(); selNote = null; selHidden = false; selRange = { a: sec.a, b: sec.b };
-  playhead = (sec.a - 1) * MEASURE; markSelection(); updateCursor(); showSection(sec);
+  playhead = mStart(sec.a); markSelection(); updateCursor(); showSection(sec);
 }
 function practiceSec(sec) { return practice && practice.id === sec.id ? (Date.now() - practice.start) / 1000 : 0; }
 // Ein Übe-Abschnitt ist ein normales Analyse-Fenster mit Namen, Bewertung und Übezeit
@@ -4712,8 +4783,8 @@ function startPlayback(from, until) {
   if (from >= TOTAL - 1) from = 0;
   let loopStart = null, loopEnd = null;
   if (loopOn) {
-    const r = selRange || { a: Math.floor(from / MEASURE) + 1, b: Math.floor(from / MEASURE) + 1 };
-    loopStart = (r.a - 1) * MEASURE; loopEnd = r.b * MEASURE;
+    const r = selRange || { a: mOf(from), b: mOf(from) };
+    loopStart = mStart(r.a); loopEnd = mStart(r.b + 1);
     if (from < loopStart || from >= loopEnd) from = loopStart;
   }
   snapSelToPlayhead(from);
@@ -4797,7 +4868,7 @@ function schedule() {
     if (!audible(n)) continue;
     const when = pl.t0Time + (n.onset - pl.t0Tick) * s;
     const len = Math.min(n.playTicks, pl.end - n.onset) * s;
-    const accent = Math.abs(n.onset % BEAT) < 1e-6 ? 1 : Math.abs(n.onset % (TPW / 8)) < 1e-6 ? 0.88 : 0.78;
+    const np = n.onset - mStart(n.measure), accent = Math.abs(np % BEAT) < 1e-6 ? 1 : Math.abs(np % (TPW / 8)) < 1e-6 ? 0.88 : 0.78;
     const vv = { 1: 0.95, 2: 0.78, 4: 0.78, 3: 0.88 }[n.role] || 0.85;
     playOrnamented(n, Math.max(when, now), Math.max(0.05, len * 0.97), accent * vv);
   }
@@ -4833,7 +4904,7 @@ function frame() {
 function firstOnsetFrom(tick) { const n = playable.find(x => x.onset >= tick - 1e-6 && !x.grace); return n ? n.onset : Infinity; }
 function snapSelToPlayhead(t) {   // bei Neupositionierung: Rechteck springt zum Abspielkopf
   if (!S.follow || !selRange || loopOn || handleDrag) return;
-  const m = Math.floor(t / MEASURE + 1e-6) + 1;
+  const m = mOf(t);
   if (m >= selRange.a && m <= selRange.b) return;
   const len = selRange.b - selRange.a + 1, N = model.measures;
   selRange = { a: m, b: Math.min(N, m + len - 1) }; markSelection();
@@ -4843,7 +4914,7 @@ function followPlayhead(t) {
   if (!S.follow || !selRange || loopOn || handleDrag) return;
   let { a, b } = selRange, moved = false;
   const len = b - a + 1, N = model.measures;
-  while (b < N && t >= firstOnsetFrom(b * MEASURE)) { a = b + 1; b = Math.min(N, b + len); moved = true; }
+  while (b < N && t >= firstOnsetFrom(mStart(b + 1))) { a = b + 1; b = Math.min(N, b + len); moved = true; }
   if (moved) { selRange = { a, b }; markSelection(); if (infoShown()) showRangeInfo(); }
 }
 function autoScroll() {
@@ -4904,7 +4975,7 @@ function jumpTo(tick, audition) {
     flashNotes(ns.map(n => n.id)); clearTimeout(jumpTo.t); jumpTo.t = setTimeout(() => flashNotes([]), 450);
   }
 }
-const measStart = k => (k - 1) * MEASURE;
+const measStart = k => mStart(k);
 document.addEventListener('keydown', e => {
   if (!$('#scoreView').classList.contains('show') || !model) return;
   const tg = e.target; if (tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) && tg.type !== 'range')) return;
@@ -4913,7 +4984,7 @@ document.addEventListener('keydown', e => {
   // zählen vom letzten Sprungziel aus, sonst von der gerade klingenden Note bzw. dem Taktanfang
   let here = playing ? curTick() : playhead;
   if (playing && lastJump && performance.now() - lastJump.at < 1500) here = lastJump.tick;
-  const curM = Math.floor(here / MEASURE + eps) + 1;
+  const curM = mOf(here);
   if (k === ' ') { e.preventDefault(); if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur(); $('#play').click(); return; }
   if (k === 'ArrowLeft' || k === 'ArrowRight') {
     e.preventDefault();
@@ -4976,7 +5047,7 @@ $('#aboutBody').addEventListener('click', e => {
   const a = +b.dataset.a + off, z = +b.dataset.b + off;
   $('#aboutPanel').classList.remove('show');
   endMarkMode(); selNote = null; selRange = { a, b: z }; loopOn = false;
-  playhead = (a - 1) * MEASURE; markSelection(); updateCursor(); showRangeInfo();
+  playhead = mStart(a); markSelection(); updateCursor(); showRangeInfo();
   const m = layout.measures[a]; if (m) $('#scroller').scrollTo({ top: Math.max(1, m.t + $('#page').offsetTop - 140), behavior: 'smooth' });
 });
 
@@ -5279,13 +5350,15 @@ async function hbNext() {
 }
 // Notenausschnitt: Zieltakt mit Nachbartakten, Töne der gefragten Zählzeit farbig
 function hbExcerpt(t) {
-  const { P, bt } = t, Mt = P.measureTicks, short = Mt <= 48;
+  const { P, bt } = t, short = P.measureTicks <= 48;
   const a = Math.max(1, bt.measure - (short ? 2 : 1)), b = Math.min(P.measures, bt.measure + 1);
-  const t0 = (a - 1) * Mt, t1 = b * Mt;
+  const t0 = barStart(P, a), t1 = barStart(P, b + 1), Mt = barStart(P, a + 1) - t0, ma = meterOf(P, a);
   const clefs = P.staffClefs.map(c => c.slice());
   (P.clefChanges || []).filter(c => c.t <= t0 + 1e-6).forEach(c => { clefs[c.staff - 1] = [c.shape, c.line]; });
   const events = P.events.filter(e => e.t >= t0 - 1e-6 && e.t < t1 - 1e-6).map(e => { const x = Object.assign({}, e, { t: e.t - t0 }); if (x.t < Mt && x.te) delete x.te; return x; });
-  const E = Object.assign({}, P, { events, measures: b - a + 1, pickup: 0, staffClefs: clefs, repeats: [], clefChanges: (P.clefChanges || []).filter(c => c.t > t0 && c.t < t1).map(c => Object.assign({}, c, { t: c.t - t0 })) });
+  const E = Object.assign({}, P, { events, measures: b - a + 1, pickup: 0, time: ma, measureTicks: TPW * ma.num / ma.den,
+    bars: P.bars ? Array.from({ length: b - a + 2 }, (_, i) => barStart(P, a + i) - t0) : undefined,
+    meters: (P.meters || []).filter(c => c.m > a && c.m <= b).map(c => Object.assign({}, c, { m: c.m - a + 1 })), staffClefs: clefs, repeats: [], clefChanges: (P.clefChanges || []).filter(c => c.t > t0 && c.t < t1).map(c => Object.assign({}, c, { t: c.t - t0 })) });
   return { E, a, b, t0 };
 }
 async function hbRender() {
@@ -5577,13 +5650,16 @@ function fifthsFor(k, name) {
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
 // Ausschnitt in gedruckten Taktnummern [A, B]
 function excerpt(P, A, B) {
-  const Mt = P.measureTicks, a = Math.max(1, internalM(P, A)), b = Math.min(P.measures, internalM(P, B));
+  const a = Math.max(1, internalM(P, A)), b = Math.min(P.measures, internalM(P, B));
   if (b < a) throw new Error('Der Taktausschnitt liegt außerhalb des Stücks.');
-  const t0 = (a - 1) * Mt, t1 = b * Mt, keepPick = a === 1 && P.pickup;
+  const t0 = barStart(P, a), t1 = barStart(P, b + 1), keepPick = a === 1 && P.pickup, ma = meterOf(P, a);
   const clefs = P.staffClefs.map(c => c.slice());
   (P.clefChanges || []).filter(c => c.t <= t0 + 1e-6).forEach(c => { clefs[c.staff - 1] = [c.shape, c.line]; });
   const events = P.events.filter(e => e.t >= t0 - 1e-6 && e.t < t1 - 1e-6).map(e => { const x = Object.assign({}, e, { t: +(e.t - t0).toFixed(4) }); if (x.t < 1e-6 && x.te) delete x.te; if (x.t + x.k > t1 - t0 + 1e-6) x.k = t1 - t0 - x.t; return x; });
-  return Object.assign({}, P, { events, measures: b - a + 1, pickup: keepPick ? P.pickup : 0, mOff: keepPick ? (P.mOff || 0) : printedM(P, a) - 1, staffClefs: clefs,
+  return Object.assign({}, P, { events, measures: b - a + 1, time: ma, measureTicks: TPW * ma.num / ma.den,
+    bars: P.bars ? Array.from({ length: b - a + 2 }, (_, i) => barStart(P, a + i) - t0) : undefined,
+    meters: (P.meters || []).filter(c => c.m > a && c.m <= b).map(c => Object.assign({}, c, { m: c.m - a + 1 })),
+    pickup: keepPick ? P.pickup : 0, mOff: keepPick ? (P.mOff || 0) : printedM(P, a) - 1, staffClefs: clefs,
     repeats: (P.repeats || []).filter(r => r.from >= a && r.to <= b).map(r => ({ from: r.from - a + 1, to: r.to - a + 1 })),
     clefChanges: (P.clefChanges || []).filter(c => c.t > t0 && c.t < t1).map(c => Object.assign({}, c, { t: c.t - t0 })) });
 }
@@ -5711,13 +5787,15 @@ async function snapFromVorlage(v) {
       const own = { keys: {}, beats: {}, beatsHR: {} }, Hv = V.harmonien;
       const cur = piece; setHarmRhythm(S0.hr); setupPiece(P);
       const per = Math.max(1, Math.round(MEASURE / HBEAT)), step = Math.max(1, Math.round(HBEAT / BEAT));   // Zählzeiten → Harmonie-Einheiten
+      const first = [0], cnt = [0];   // erste Einheit und Zahl der Einheiten je Takt (Taktwechsel)
+      for (let m = 1; m <= P.measures; m++) { cnt[m] = S0.hr === 'takt' ? 1 : Math.max(1, Math.round((barStart(P, m + 1) - barStart(P, m)) / HBEAT)); first[m] = m === 1 ? 0 : first[m - 1] + cnt[m - 1]; }
       setHarmRhythm(S.hr); if (cur) setupPiece(cur);
       const ks = (Hv.tonarten || []).map(t => ({ m: clampM(t.ab != null ? t.ab : 1), k: parseKeyName(t.tonart) })).filter(t => t.k).sort((x, y) => x.m - y.m);
       ks.forEach((t, i) => { const end = i + 1 < ks.length ? ks[i + 1].m - 1 : P.measures; for (let m = t.m; m <= end; m++) own.keys[m] = { tonic: t.k.tonic, minor: t.k.minor }; });
       (Hv.akkorde || []).forEach(c => { const root = PCS[String(c.grundton || '').toLowerCase()], q = ART_Q[String(c.art || '').toLowerCase()];
-        if (root == null || !q || c.takt == null) return; const u = Math.max(0, Math.min(per - 1, Math.floor(((+c.zaehlzeit || 1) - 1) / step)));
+        if (root == null || !q || c.takt == null) return; const mm = clampM(c.takt), u = Math.max(0, Math.min(cnt[mm] - 1, Math.floor(((+c.zaehlzeit || 1) - 1) / step)));
         const tgt = S0.hr === 'zz' || !S0.hr ? own.beats : (own.beatsHR[S0.hr] = own.beatsHR[S0.hr] || {});
-        tgt[(clampM(c.takt) - 1) * per + u] = { root, q }; });
+        tgt[first[mm] + u] = { root, q }; });
       if (Object.keys(own.keys).length || Object.keys(own.beats).length || Object.keys(own.beatsHR).length) snap.store['bach.harm.' + snap.stueck] = JSON.stringify(own);
     }
     if (Array.isArray(V.markierung) && V.markierung.length) { const a = clampM(V.markierung[0]), z = clampM(V.markierung[1] != null ? V.markierung[1] : V.markierung[0]); snap.ui.sel = [Math.min(a, z), Math.max(a, z)]; snap.ui.info = true; }
@@ -5840,8 +5918,9 @@ HOOK.prog = () => emit('verbindung-gespielt');
 HOOK.explain = (i, silent) => { if (!silent) emit('akkord-erklaert'); };
 HOOK.label = sec => { if (sec && sec.src === 'eigen') emit('beschriftung-gesetzt'); };
 HOOK.played = (from, end) => {
-  if (imQuiet || readonly || !model || end - from < MEASURE * 0.98) return;
-  const a = Math.floor(from / MEASURE + 1e-6) + 1, b = Math.ceil(end / MEASURE - 1e-6), P = piece;
+  if (imQuiet || readonly || !model) return;
+  const a = mOf(from), b = mOf(end - 1e-3), P = piece;
+  if (end - from < (mStart(a + 1) - mStart(a)) * 0.98) return;
   const snap = IMX.snap; if (!snap) return;
   const r = [printedM(P, a), printedM(P, b)];
   snap.gehoert = (snap.gehoert || []).filter(x => !(x[0] === r[0] && x[1] === r[1])).concat([r]).slice(-30);
@@ -5887,7 +5966,7 @@ async function navigate(snap) {
     await openPiece(snap.stueck);
     const sel = snap.ui && snap.ui.sel;
     if (sel && model && sel[0] >= 1 && sel[1] <= model.measures && sel[0] <= sel[1]) {
-      selRange = { a: sel[0], b: sel[1] }; selNote = null; playhead = (sel[0] - 1) * MEASURE;
+      selRange = { a: sel[0], b: sel[1] }; selNote = null; playhead = mStart(sel[0]);
       markSelection(); updateCursor();
       if (snap.ui.info !== false) showRangeInfo();
       const m = layout && layout.measures[sel[0]]; if (m) $('#scroller').scrollTop = Math.max(1, m.t + $('#page').offsetTop - 120);

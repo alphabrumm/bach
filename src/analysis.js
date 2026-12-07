@@ -8,6 +8,23 @@ function setHarmRhythm(mode) { HR_MODE = ['zz', 'halb', 'takt'].includes(mode) ?
 function harmRhythmModes() { const per = Math.round(MEASURE / BEAT); return ['zz'].concat(per % 2 === 0 && per >= 4 ? ['halb'] : [], per > 1 ? ['takt'] : []); }
 // Zählzeit, auf der eine Harmonie beginnt (für Beschriftungen wie „Zählzeit 3“)
 function hbZz(bt) { return bt.beat * Math.max(1, Math.round(HBEAT / BEAT)) + 1; }
+// Taktraster: bei Taktwechseln stehen die Taktanfänge in piece.bars (bars[k] = Beginn von Takt k+1), sonst gleich lange Takte
+function barStart(P, m) {   // Beginn von Takt m (ab 1) in Ticks
+  const B = P && P.bars, L = P ? P.measureTicks : MEASURE;
+  if (!B) return (m - 1) * L;
+  if (m < 1) return (m - 1) * L;
+  if (m - 1 < B.length) return B[m - 1];
+  return B[B.length - 1] + (m - B.length) * (B.length > 1 ? B[B.length - 1] - B[B.length - 2] : L);
+}
+function barOf(P, t) {   // Takt (ab 1) zum Zeitpunkt t
+  const B = P && P.bars;
+  if (!B) return Math.floor(t / (P ? P.measureTicks : MEASURE) + 1e-6) + 1;
+  if (t < 0) return 1;
+  let lo = 0, hi = B.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (B[mid] <= t + 1e-6) lo = mid; else hi = mid - 1; }
+  return Math.min(lo, Math.max(0, B.length - 2)) + 1;
+}
+function meterOf(P, m) { let t = P.time; (P.meters || []).forEach(c => { if (c.m <= m) t = c; }); return { num: t.num, den: t.den }; }
+const mStart = m => barStart(PIECE, m), mOf = t => barOf(PIECE, t), mLen = m => barStart(PIECE, m + 1) - barStart(PIECE, m);
 const STEP_NAMES = 'cdefgab';
 const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6], FLAT_ORDER = [6, 2, 5, 1, 4, 0, 3];
 
@@ -50,8 +67,8 @@ function buildModel(piece) {
       tieStart: !!e.ts, tieEnd: !!e.te, forced: !!e.fo, cautionary: !!e.ca, chord: e.c || null, tuplet: e.tu || null, orn: e.o || null, mrest: !!e.mr,
       grace: e.g || null };
     if (type === 'note') Object.assign(o, { midi: e.m, step: e.st, alter: e.al, oct: e.oc, pc: ((e.m % 12) + 12) % 12 });
-    o.measure = Math.floor(o.onset / MEASURE + 1e-9) + 1;
-    o.pos = o.onset - (o.measure - 1) * MEASURE;
+    o.measure = mOf(o.onset);
+    o.pos = o.onset - mStart(o.measure);
     events.push(o); if (type === 'note' && !o.grace) notes.push(o);
   });
   // Vorschläge der folgenden Hauptnote derselben Stimme zuordnen
@@ -108,7 +125,7 @@ function analyzeKeys(model) {
     for (let d = -span; d <= span; d++) {
       const mm = m + d; if (mm < 1 || mm > M) continue;
       const w = d === 0 ? 1 : 0.45;
-      pcHist(model.notes, (mm - 1) * MEASURE, mm * MEASURE).forEach((x, i) => h[i] += w * x);
+      pcHist(model.notes, mStart(mm), mStart(mm + 1)).forEach((x, i) => h[i] += w * x);
     }
     const row = [];
     for (let t = 0; t < 12; t++) {
@@ -321,17 +338,21 @@ function applyOwn(model, H, ov) {
   return H;
 }
 function harmonize(model, keys) {
-  const beats = [], perMeasure = Math.round(MEASURE / HBEAT);
+  // Harmonien je Takt; bei Taktwechseln hat ein Takt entsprechend mehr oder weniger Einheiten (mFirst: erste Einheit je Takt)
+  const beats = [], perMeasure = Math.round(MEASURE / HBEAT), mFirst = [];
   for (let m = 1; m <= model.measures; m++) {
-    for (let b = 0; b < perMeasure; b++) {
-      const from = (m - 1) * MEASURE + b * HBEAT, to = from + HBEAT;
+    const m0 = mStart(m), len = mLen(m), per = HR_MODE === 'takt' ? 1 : Math.max(1, Math.round(len / HBEAT)), step = len / per;
+    mFirst.push(beats.length);
+    for (let b = 0; b < per; b++) {
+      const from = m0 + b * step, to = from + step;
       const key = keys[m - 1];
       const ch = detectChord(model, from, to, key);
       if (ch) { ch.roman = chordRoman(ch, key); ch.func = functionLabel(ch, key); ch.name = chordName(ch, model, from, to); ch.quality = QUALITY_TEXT[ch.q]; }
       beats.push({ measure: m, beat: b, from, to, key, chord: ch });
     }
   }
-  return { keys, beats, perMeasure };
+  mFirst.push(beats.length);
+  return { keys, beats, perMeasure, mFirst };
 }
 const sameKey = (x, y) => x.tonic === y.tonic && x.minor === y.minor;
 // Basston einer Zählzeit: tiefster Ton, der zu Beginn klingt (sonst der tiefste im Schlag)
@@ -394,7 +415,7 @@ function analyzeHarmony(model, ov) {
       const end = R.b === keys.length - 1 ? R.b : R.b + 1;   // Kadenz darf im ersten Schlag danach landen
       const prev = regions[r - 1].k;
       if (r === regions.length - 1 && sameKey(R.k, pieceKey(model.piece)) && R.b === keys.length - 1) continue;   // Schluss in der Grundtonart
-      const arr = cadences(H.beats, R.k, R.a * pm - pm, end * pm + pm - 1);
+      const F = H.mFirst, arr = cadences(H.beats, R.k, F[Math.max(0, R.a - 1)] - (R.a ? 0 : pm), F[Math.min(F.length - 1, end + 1)] - 1);
       // Ausweichung, wenn innerhalb einer Phrase (4 Takte) schon wieder eine Kadenz in der alten Tonart folgt
       const L = (pm === 1 ? 8 : 4) * pm;
       if (arr.some(j => !cadences(H.beats, prev, j + 1, j + L).length)) continue;
@@ -474,6 +495,8 @@ function buildMEI(model, harmony, opts) {
   for (let m = 1; m <= model.measures; m++) {
     let attrs = '';
     if (m === 1 && P.pickup) attrs += ' metcon="false"';
+    const mc = (P.meters || []).find(c => c.m === m); if (mc) out.push(`<scoreDef meter.count="${mc.num}" meter.unit="${mc.den}"/>`);
+    else if (P.bars && m > 1 && Math.abs(mLen(m) - TPW * meterOf(P, m).num / meterOf(P, m).den) > 1e-6) attrs += ' metcon="false"';
     if (repStart.has(m) && m > 1) attrs += ' left="rptstart"';
     if (repEnd.has(m)) attrs += ' right="rptend"'; else if (m === model.measures) attrs += ' right="end"';
     out.push(`<measure n="${opts.mOff != null ? m + opts.mOff : measureLabel(m)}" xml:id="m${m}"${attrs}>`);
@@ -483,7 +506,7 @@ function buildMEI(model, harmony, opts) {
         const evs = model.events.filter(e => e.voice === v && e.measure === m).sort((a, b) => a.onset - b.onset || (b.grace ? 1 : 0) - (a.grace ? 1 : 0));
         if (!evs.length && v.includes('.')) return;
         out.push(`<layer n="${li + 1}">`);
-        const clefs = (P.clefChanges || []).filter(c => c.voice === v.split('.')[0] && c.t > (m - 1) * MEASURE - 1e-6 && c.t < m * MEASURE - 1e-6 && !v.includes('.'));
+        const clefs = (P.clefChanges || []).filter(c => c.voice === v.split('.')[0] && c.t > mStart(m) - 1e-6 && c.t < mStart(m + 1) - 1e-6 && !v.includes('.'));
         out.push(layerXML(evs, clefs, opts));
         out.push('</layer>');
       });
@@ -498,19 +521,19 @@ function buildMEI(model, harmony, opts) {
       else if (n.orn === 'fermata') out.push(`<fermata startid="#${sid}" place="${n.role === 3 ? 'below' : 'above'}"/>`);
     });
     if (opts.harm) {
-      const per = harmony.perMeasure, shift = P.pickup ? MEASURE - P.pickup : 0;
+      const F = harmony.mFirst, i0 = F ? F[m - 1] : (m - 1) * harmony.perMeasure, i1 = F ? F[m] : m * harmony.perMeasure, shift = P.pickup ? MEASURE - P.pickup : 0;
       const bassStaff = staffs[staffs.length - 1];
-      for (let b = 0; b < per; b++) {
-        const bt = harmony.beats[(m - 1) * per + b];
+      for (let i = i0; i < i1; i++) {
+        const bt = harmony.beats[i], b = i - i0;
         if (!bt || !bt.chord) continue;
-        if (m === 1 && P.pickup && b * HBEAT < shift - 1e-6) continue;
-        const prev = harmony.beats[(m - 1) * per + b - 1];
+        if (m === 1 && P.pickup && bt.from - mStart(1) < shift - 1e-6) continue;
+        const prev = harmony.beats[i - 1];
         const keyChanged = !prev || prev.key.tonic !== bt.key.tonic || prev.key.minor !== bt.key.minor;
         const L = c => (opts.func ? c.func : c.roman).replace(/ \(picardische Terz\)/, '');
         if (!keyChanged && !bt.chord.own && prev && prev.chord && !prev.chord.own && L(prev.chord) === L(bt.chord)) continue;
         const txt = (keyChanged ? keyShort(bt.key) + ': ' : '') + L(bt.chord);
-        const pos = b * HBEAT - (m === 1 ? shift : 0);
-        out.push(`<harm xml:id="h${m}_${b}" staff="${bassStaff}" tstamp="${+(1 + pos / UNIT).toFixed(3)}" place="below">${esc(txt)}</harm>`);
+        const pos = bt.from - mStart(m) - (m === 1 ? shift : 0);
+        out.push(`<harm xml:id="h${m}_${b}" staff="${bassStaff}" tstamp="${+(1 + pos / (P.meters ? TPW / meterOf(P, m).den : UNIT)).toFixed(3)}" place="below">${esc(txt)}</harm>`);
       }
     }
     out.push('</measure>');
@@ -522,7 +545,7 @@ function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 function durAttr(e) { return `dur="${e.dur}"${e.dots ? ` dots="${e.dots}"` : ''}`; }
 function layerXML(evs, clefs, opts) {
   // Ganztaktpause
-  if (evs.length && evs.every(e => e.type === 'rest' && e.mrest) && Math.abs(evs.reduce((a, e) => a + e.ticks, 0) - MEASURE) < 1e-6) return `<mRest xml:id="${evs[0].id}"/>`;
+  if (evs.length && evs.every(e => e.type === 'rest' && e.mrest) && Math.abs(evs.reduce((a, e) => a + e.ticks, 0) - mLen(evs[0].measure)) < 1e-6) return `<mRest xml:id="${evs[0].id}"/>`;
   // Einheiten: Einzelereignis, Akkord, Triole
   const units = [];
   for (let i = 0; i < evs.length; i++) {
@@ -543,7 +566,7 @@ function layerXML(evs, clefs, opts) {
   const flush = () => { if (!beam) return; if (beam.length > 1) out.push(`<beam>${beam.map(u => unitXML(u, opts)).join('')}</beam>`); else out.push(unitXML(beam[0], opts)); beam = null; };
   for (const u of units) {
     while (clefIdx < clefs.length && clefs[clefIdx].t <= u.onset + 1e-6) { flush(); out.push(`<clef shape="${clefs[clefIdx].shape}" line="${clefs[clefIdx].line}"/>`); clefIdx++; }
-    const bt = Math.floor((u.onset % MEASURE) / BEAT + 1e-9), btEnd = Math.floor(((u.end - 1e-6) % MEASURE) / BEAT + 1e-9);
+    const m0 = mStart(u.events[0].measure), bt = Math.floor((u.onset - m0) / BEAT + 1e-9), btEnd = Math.floor((u.end - 1e-6 - m0) / BEAT + 1e-9);
     if (u.beamable && bt === btEnd) {
       if (beam && beam.bt === bt) beam.push(u); else { flush(); beam = [u]; beam.bt = bt; }
     } else { flush(); out.push(unitXML(u, opts)); }
@@ -586,4 +609,4 @@ function eventXML(e, opts, inChord) {
   return inner ? a + '>' + inner + '</note>' : a + '/>';
 }
 
-if (typeof module !== 'undefined') module.exports = { setHarmRhythm, setupPiece, buildModel, analyzeHarmony, computeAccidentals, buildMEI, noteRole, helmholtz, keyName, beatAt, get MEASURE() { return MEASURE; }, get BEAT() { return BEAT; } };
+if (typeof module !== 'undefined') module.exports = { barStart, barOf, meterOf, setHarmRhythm, setupPiece, buildModel, analyzeHarmony, computeAccidentals, buildMEI, noteRole, helmholtz, keyName, beatAt, get MEASURE() { return MEASURE; }, get BEAT() { return BEAT; } };

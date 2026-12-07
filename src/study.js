@@ -264,13 +264,15 @@ async function hbNext() {
 }
 // Notenausschnitt: Zieltakt mit Nachbartakten, Töne der gefragten Zählzeit farbig
 function hbExcerpt(t) {
-  const { P, bt } = t, Mt = P.measureTicks, short = Mt <= 48;
+  const { P, bt } = t, short = P.measureTicks <= 48;
   const a = Math.max(1, bt.measure - (short ? 2 : 1)), b = Math.min(P.measures, bt.measure + 1);
-  const t0 = (a - 1) * Mt, t1 = b * Mt;
+  const t0 = barStart(P, a), t1 = barStart(P, b + 1), Mt = barStart(P, a + 1) - t0, ma = meterOf(P, a);
   const clefs = P.staffClefs.map(c => c.slice());
   (P.clefChanges || []).filter(c => c.t <= t0 + 1e-6).forEach(c => { clefs[c.staff - 1] = [c.shape, c.line]; });
   const events = P.events.filter(e => e.t >= t0 - 1e-6 && e.t < t1 - 1e-6).map(e => { const x = Object.assign({}, e, { t: e.t - t0 }); if (x.t < Mt && x.te) delete x.te; return x; });
-  const E = Object.assign({}, P, { events, measures: b - a + 1, pickup: 0, staffClefs: clefs, repeats: [], clefChanges: (P.clefChanges || []).filter(c => c.t > t0 && c.t < t1).map(c => Object.assign({}, c, { t: c.t - t0 })) });
+  const E = Object.assign({}, P, { events, measures: b - a + 1, pickup: 0, time: ma, measureTicks: TPW * ma.num / ma.den,
+    bars: P.bars ? Array.from({ length: b - a + 2 }, (_, i) => barStart(P, a + i) - t0) : undefined,
+    meters: (P.meters || []).filter(c => c.m > a && c.m <= b).map(c => Object.assign({}, c, { m: c.m - a + 1 })), staffClefs: clefs, repeats: [], clefChanges: (P.clefChanges || []).filter(c => c.t > t0 && c.t < t1).map(c => Object.assign({}, c, { t: c.t - t0 })) });
   return { E, a, b, t0 };
 }
 async function hbRender() {
