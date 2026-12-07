@@ -98,6 +98,21 @@ function stripTags(s) {
   return s;
 }
 // \parallelMusic #'(a b c) { Takt a | Takt b | Takt c | … } → a = { … } b = { … } c = { … }
+// { \new Voice { A } \new Voice { B } } ist in LilyPond eine Abfolge (erst A, dann B), keine Mehrstimmigkeit:
+// stehen in einem { }-Block mehrere \new Voice nacheinander, werden sie zu einfachen Blöcken
+function seqNewVoices(s) {
+  const re = /\\new\s+Voice(?:\s*=\s*"?[\w-]+"?)?\s*(?=\{)/g;
+  if ((s.match(re) || []).length < 2) return s;
+  // Blockstruktur: für jedes \new Voice den umgebenden Block ermitteln
+  const hits = []; let m;
+  while ((m = re.exec(s))) hits.push({ i: m.index, len: m[0].length });
+  const parentOf = i => { const st = []; for (let k = 0; k < i; k++) { if (s.startsWith('<<', k)) { st.push(['<<', k]); k++; } else if (s.startsWith('>>', k)) { st.pop(); k++; } else if (s[k] === '{') st.push(['{', k]); else if (s[k] === '}') st.pop(); else if (s[k] === '"') { k++; while (k < s.length && s[k] !== '"') k++; } } return st[st.length - 1]; };
+  const groups = {};
+  hits.forEach(h => { const p = parentOf(h.i); if (p && p[0] === '{') (groups[p[1]] = groups[p[1]] || []).push(h); });
+  const drop = Object.values(groups).filter(g => g.length > 1).flat().sort((a, b) => b.i - a.i);
+  drop.forEach(h => { s = s.slice(0, h.i) + ' ' + s.slice(h.i + h.len); });
+  return s;
+}
 function expandParallel(s) {
   for (let guard = 0; guard < 50; guard++) {
     const m = /\\parallelMusic\s*#'\(([^)]*)\)\s*\{/.exec(s); if (!m) return s;
@@ -118,6 +133,8 @@ function expandParallel(s) {
 function clean(s) {
   s = stripComments(s);
   s = expandParallel(s);
+  s = seqNewVoices(s);
+  s = s.replace(/\\repeat\s+(volta|unfold|percent|tremolo|segno)(\d)/g, '\\repeat $1 $2');   // \\repeat volta2
   if (/\\include\s+"deutsch\.ly"|\\language\s+"deutsch"/.test(s)) s = fromDeutsch(removeBlock(s, /\\header\s*\{/g));
   if (/\\include\s+"english\.ly"|\\language\s+"english"/.test(s)) s = fromEnglish(removeBlock(s, /\\header\s*\{/g));
   if (/\\include\s+"italiano\.ly"|\\language\s+"italiano"/.test(s)) s = fromItaliano(removeBlock(s, /\\header\s*\{/g));
@@ -542,7 +559,7 @@ function parseLily(src, opts = {}) {
       if (!sub.some(x => isMus(vars[x]))) return [n];
       if (!ci0) { const c2 = /\\clef:(\w+)/.exec(body); if (c2) ciVar = c2; }
       // Abfolge mehrerer paralleler Abschnitte ({ << \a \b >> << \c \d >> }): als eine Stimme lesen, sonst begännen alle Abschnitte bei Takt 1
-      if (/>>[\s\S]*<</.test(body)) { const vn = 'zzSeqP' + String.fromCharCode(97 + (seqP++ % 26)) + String.fromCharCode(97 + Math.floor(seqP / 26)); vars[vn] = body; return [vn]; }
+      if (/>>[\s\S]*<</.test(body) || (!/<<|\\\\/.test(body) && sub.filter(x => isMus(vars[x])).length > 1)) { const vn = 'zzSeqP' + String.fromCharCode(97 + (seqP++ % 26)) + String.fromCharCode(97 + Math.floor(seqP / 26)); vars[vn] = body; return [vn]; }
       return sub;
     };
     let ciVar = null, seqP = 0;

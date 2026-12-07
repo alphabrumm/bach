@@ -12,7 +12,7 @@ const STORE = {
   keys: () => { try { return Object.keys(localStorage); } catch (e) { return []; } },
 };
 const DATA = {
-  catalog: () => fetch('pieces/index.json').then(r => r.json()),
+  catalog: () => fetch('pieces/index.json', { cache: 'no-cache' }).then(r => r.json()),
   piece: id => fetch('pieces/' + id + '.json').then(r => { if (!r.ok) throw new Error('Stück fehlt'); return r.json(); }),
   books: () => fetch('pieces/books.json').then(r => r.ok ? r.json() : []).catch(() => []),
   notes: id => fetch('pieces/notes/' + id + '.json').then(r => r.ok ? r.json() : null).catch(() => null),
@@ -32,7 +32,7 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 
 // ---------- Modell & Analyse ----------
-let model = null, harmony = null, playable = [], TOTAL = 0, piece = null, catalog = [];
+let model = null, harmony = null, playable = [], TOTAL = 0, piece = null, catalog = [], catalogLoaded = false;
 let VOICE_NAMES = { 1: 'Sopran', 2: 'Alt', 3: 'Bass' };
 const mLabel = m => (piece && piece.pickup ? m - 1 : m) + ((piece && piece.mOff) || 0); // Taktnummer wie in der Ausgabe (Auftakt = 0; Ausschnitte zählen weiter)
 const VOICE_COLORS = { 1: 'var(--v1)', 2: 'var(--v2)', 3: 'var(--v3)', 4: 'var(--v4)' };
@@ -82,7 +82,8 @@ const BOOKS = [
     sub: 'Aufrichtige Anleitung · Köthen 1723 · BWV 772–801', h: ['Inventionen', 'Sinfonien'] },
   { id: 'wtk1', t: 'Das Wohltemperierte Klavier', cover: 'Das<br>Wohl<br>Temperierte<br>Klavier', s: 'Teil I<br>BWV 846–869', c: '#5b2626', active: true,
     sub: 'Teil I · Köthen 1722 · BWV 846–869', h: ['Präludien', 'Fugen'] },
-  { t: 'Französische Suiten', s: 'BWV 812–817', c: '#273956' },
+  { id: 'fs', t: 'Französische Suiten', s: 'BWV 812–817', c: '#273956', active: true,
+    sub: 'Köthen/Leipzig um 1722–1725 · BWV 812–817', h: ['Suiten 1–3', 'Suiten 4–6'] },
   { id: 'gold', t: 'Goldberg-Variationen', s: 'BWV 988', c: '#4b3a26', active: true,
     sub: 'Clavier-Übung IV · Nürnberg 1741 · BWV 988', h: ['Aria · Variationen 1–15', 'Variationen 16–30 · Aria da capo'] },
 ];
@@ -502,11 +503,16 @@ function renderToc() {
   $('#tocSin').parentElement.style.display = b.list ? 'none' : '';
   if (b.list) {   // Komponisten-Buch: eine Liste der Stücke
     $('#tocInv').innerHTML = catalog.filter(c => c.book === b.id).map(c => tocEntry(esc(c.title), c.keyName === 'Ganztonleiter' ? '' : c.keyName, c.opus, c.id, c.available)).join('') ||
-      '<div class="small">Die Stücke werden geladen …</div>';
+      `<div class="small">${catalogLoaded ? 'Die Stücke dieses Buchs sind noch nicht angekommen. Bitte die Seite einmal neu laden.' : 'Die Stücke werden geladen …'}</div>`;
     $('#tocSin').innerHTML = '';
   } else if (b.id === 'inv') {
     $('#tocInv').innerHTML = KEYS.map((k, i) => tocEntry('Inventio ' + (i + 1), k, 772 + i, 'bwv' + (772 + i), avail('bwv' + (772 + i)))).join('');
     $('#tocSin').innerHTML = KEYS.map((k, i) => tocEntry('Sinfonia ' + (i + 1), k, 787 + i, 'bwv' + (787 + i), avail('bwv' + (787 + i)))).join('');
+  } else if (b.id === 'fs') {   // je Suite eine Überschrift, darunter die Sätze; Sätze ohne Notentext ausgegraut
+    const SU = [[1, 812, 'd-Moll'], [2, 813, 'c-Moll'], [3, 814, 'h-Moll'], [4, 815, 'Es-Dur'], [5, 816, 'G-Dur'], [6, 817, 'E-Dur']];
+    const col = list => list.map(([n, bwv, k]) => `<div class="tocsuite">Suite ${n} · ${k}</div>` +
+      catalog.filter(c => c.book === 'fs' && c.suite === n).map(c => tocEntry(esc(c.title), '', bwv, c.id, c.available)).join('')).join('');
+    $('#tocInv').innerHTML = col(SU.slice(0, 3)); $('#tocSin').innerHTML = col(SU.slice(3));
   } else if (b.id === 'gold') {
     const gk = n => [15, 21, 25].includes(n) ? 'g-Moll' : 'G-Dur';
     const ge = (label, n, id) => tocEntry(label, gk(n), 988, id, avail(id));
@@ -525,7 +531,7 @@ function openBook(book) {
   renderToc(); show('bookView');
 }
 renderToc();
-DATA.catalog().then(c => { catalog = c; renderToc(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
+DATA.catalog().then(c => { catalog = c; catalogLoaded = true; renderToc(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
 $('#bookView').addEventListener('click', e => {
   const en = e.target.closest('.entry'); if (!en) return;
   if (en.dataset.open) openPiece(en.dataset.open);

@@ -191,6 +191,8 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .entry .dots{flex:1;border-bottom:1px dotted rgba(107,88,67,.5);transform:translateY(-4px)}
 .entry .bwv{font-size:15px;color:var(--ink2);font-style:italic}
 .entry.off{color:#a3937c}
+.tocsuite{font-style:italic;color:var(--ink2);margin:14px 0 2px;font-size:16px}
+.tocsuite:first-child{margin-top:2px}
 .entry.on{font-weight:600}
 .entry.on .num::before{content:'❧ ';color:var(--v1)}
 
@@ -1555,6 +1557,21 @@ function stripTags(s) {
   return s;
 }
 // \parallelMusic #'(a b c) { Takt a | Takt b | Takt c | … } → a = { … } b = { … } c = { … }
+// { \new Voice { A } \new Voice { B } } ist in LilyPond eine Abfolge (erst A, dann B), keine Mehrstimmigkeit:
+// stehen in einem { }-Block mehrere \new Voice nacheinander, werden sie zu einfachen Blöcken
+function seqNewVoices(s) {
+  const re = /\\new\s+Voice(?:\s*=\s*"?[\w-]+"?)?\s*(?=\{)/g;
+  if ((s.match(re) || []).length < 2) return s;
+  // Blockstruktur: für jedes \new Voice den umgebenden Block ermitteln
+  const hits = []; let m;
+  while ((m = re.exec(s))) hits.push({ i: m.index, len: m[0].length });
+  const parentOf = i => { const st = []; for (let k = 0; k < i; k++) { if (s.startsWith('<<', k)) { st.push(['<<', k]); k++; } else if (s.startsWith('>>', k)) { st.pop(); k++; } else if (s[k] === '{') st.push(['{', k]); else if (s[k] === '}') st.pop(); else if (s[k] === '"') { k++; while (k < s.length && s[k] !== '"') k++; } } return st[st.length - 1]; };
+  const groups = {};
+  hits.forEach(h => { const p = parentOf(h.i); if (p && p[0] === '{') (groups[p[1]] = groups[p[1]] || []).push(h); });
+  const drop = Object.values(groups).filter(g => g.length > 1).flat().sort((a, b) => b.i - a.i);
+  drop.forEach(h => { s = s.slice(0, h.i) + ' ' + s.slice(h.i + h.len); });
+  return s;
+}
 function expandParallel(s) {
   for (let guard = 0; guard < 50; guard++) {
     const m = /\\parallelMusic\s*#'\(([^)]*)\)\s*\{/.exec(s); if (!m) return s;
@@ -1575,6 +1592,8 @@ function expandParallel(s) {
 function clean(s) {
   s = stripComments(s);
   s = expandParallel(s);
+  s = seqNewVoices(s);
+  s = s.replace(/\\repeat\s+(volta|unfold|percent|tremolo|segno)(\d)/g, '\\repeat $1 $2');   // \\repeat volta2
   if (/\\include\s+"deutsch\.ly"|\\language\s+"deutsch"/.test(s)) s = fromDeutsch(removeBlock(s, /\\header\s*\{/g));
   if (/\\include\s+"english\.ly"|\\language\s+"english"/.test(s)) s = fromEnglish(removeBlock(s, /\\header\s*\{/g));
   if (/\\include\s+"italiano\.ly"|\\language\s+"italiano"/.test(s)) s = fromItaliano(removeBlock(s, /\\header\s*\{/g));
@@ -1999,7 +2018,7 @@ function parseLily(src, opts = {}) {
       if (!sub.some(x => isMus(vars[x]))) return [n];
       if (!ci0) { const c2 = /\\clef:(\w+)/.exec(body); if (c2) ciVar = c2; }
       // Abfolge mehrerer paralleler Abschnitte ({ << \a \b >> << \c \d >> }): als eine Stimme lesen, sonst begännen alle Abschnitte bei Takt 1
-      if (/>>[\s\S]*<</.test(body)) { const vn = 'zzSeqP' + String.fromCharCode(97 + (seqP++ % 26)) + String.fromCharCode(97 + Math.floor(seqP / 26)); vars[vn] = body; return [vn]; }
+      if (/>>[\s\S]*<</.test(body) || (!/<<|\\\\/.test(body) && sub.filter(x => isMus(vars[x])).length > 1)) { const vn = 'zzSeqP' + String.fromCharCode(97 + (seqP++ % 26)) + String.fromCharCode(97 + Math.floor(seqP / 26)); vars[vn] = body; return [vn]; }
       return sub;
     };
     let ciVar = null, seqP = 0;
@@ -3045,7 +3064,7 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 
 // ---------- Modell & Analyse ----------
-let model = null, harmony = null, playable = [], TOTAL = 0, piece = null, catalog = [];
+let model = null, harmony = null, playable = [], TOTAL = 0, piece = null, catalog = [], catalogLoaded = false;
 let VOICE_NAMES = { 1: 'Sopran', 2: 'Alt', 3: 'Bass' };
 const mLabel = m => (piece && piece.pickup ? m - 1 : m) + ((piece && piece.mOff) || 0); // Taktnummer wie in der Ausgabe (Auftakt = 0; Ausschnitte zählen weiter)
 const VOICE_COLORS = { 1: 'var(--v1)', 2: 'var(--v2)', 3: 'var(--v3)', 4: 'var(--v4)' };
@@ -3095,7 +3114,8 @@ const BOOKS = [
     sub: 'Aufrichtige Anleitung · Köthen 1723 · BWV 772–801', h: ['Inventionen', 'Sinfonien'] },
   { id: 'wtk1', t: 'Das Wohltemperierte Klavier', cover: 'Das<br>Wohl<br>Temperierte<br>Klavier', s: 'Teil I<br>BWV 846–869', c: '#5b2626', active: true,
     sub: 'Teil I · Köthen 1722 · BWV 846–869', h: ['Präludien', 'Fugen'] },
-  { t: 'Französische Suiten', s: 'BWV 812–817', c: '#273956' },
+  { id: 'fs', t: 'Französische Suiten', s: 'BWV 812–817', c: '#273956', active: true,
+    sub: 'Köthen/Leipzig um 1722–1725 · BWV 812–817', h: ['Suiten 1–3', 'Suiten 4–6'] },
   { id: 'gold', t: 'Goldberg-Variationen', s: 'BWV 988', c: '#4b3a26', active: true,
     sub: 'Clavier-Übung IV · Nürnberg 1741 · BWV 988', h: ['Aria · Variationen 1–15', 'Variationen 16–30 · Aria da capo'] },
 ];
@@ -3515,11 +3535,16 @@ function renderToc() {
   $('#tocSin').parentElement.style.display = b.list ? 'none' : '';
   if (b.list) {   // Komponisten-Buch: eine Liste der Stücke
     $('#tocInv').innerHTML = catalog.filter(c => c.book === b.id).map(c => tocEntry(esc(c.title), c.keyName === 'Ganztonleiter' ? '' : c.keyName, c.opus, c.id, c.available)).join('') ||
-      '<div class="small">Die Stücke werden geladen …</div>';
+      `<div class="small">${catalogLoaded ? 'Die Stücke dieses Buchs sind noch nicht angekommen. Bitte die Seite einmal neu laden.' : 'Die Stücke werden geladen …'}</div>`;
     $('#tocSin').innerHTML = '';
   } else if (b.id === 'inv') {
     $('#tocInv').innerHTML = KEYS.map((k, i) => tocEntry('Inventio ' + (i + 1), k, 772 + i, 'bwv' + (772 + i), avail('bwv' + (772 + i)))).join('');
     $('#tocSin').innerHTML = KEYS.map((k, i) => tocEntry('Sinfonia ' + (i + 1), k, 787 + i, 'bwv' + (787 + i), avail('bwv' + (787 + i)))).join('');
+  } else if (b.id === 'fs') {   // je Suite eine Überschrift, darunter die Sätze; Sätze ohne Notentext ausgegraut
+    const SU = [[1, 812, 'd-Moll'], [2, 813, 'c-Moll'], [3, 814, 'h-Moll'], [4, 815, 'Es-Dur'], [5, 816, 'G-Dur'], [6, 817, 'E-Dur']];
+    const col = list => list.map(([n, bwv, k]) => `<div class="tocsuite">Suite ${n} · ${k}</div>` +
+      catalog.filter(c => c.book === 'fs' && c.suite === n).map(c => tocEntry(esc(c.title), '', bwv, c.id, c.available)).join('')).join('');
+    $('#tocInv').innerHTML = col(SU.slice(0, 3)); $('#tocSin').innerHTML = col(SU.slice(3));
   } else if (b.id === 'gold') {
     const gk = n => [15, 21, 25].includes(n) ? 'g-Moll' : 'G-Dur';
     const ge = (label, n, id) => tocEntry(label, gk(n), 988, id, avail(id));
@@ -3538,7 +3563,7 @@ function openBook(book) {
   renderToc(); show('bookView');
 }
 renderToc();
-DATA.catalog().then(c => { catalog = c; renderToc(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
+DATA.catalog().then(c => { catalog = c; catalogLoaded = true; renderToc(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
 $('#bookView').addEventListener('click', e => {
   const en = e.target.closest('.entry'); if (!en) return;
   if (en.dataset.open) openPiece(en.dataset.open);
@@ -5439,7 +5464,7 @@ function hbSetup() {
   const c = HB.cfg;
   const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-hbc="${k}:${v}" class="${String(c[k]) === String(v) ? 'act' : ''}">${l}</button>`).join('')}</div>`;
   $('#hbCfg').innerHTML =
-    (PROBE ? '' : `<div class="opt"><span>Stücke</span>${seg('book', [['all', 'alle'], ['inv', 'Inventionen'], ['wtk1', 'WTK I'], ['gold', 'Goldberg']])}</div>`) +
+    (PROBE ? '' : `<div class="opt"><span>Stücke</span>${seg('book', [['all', 'alle'], ['inv', 'Inventionen'], ['wtk1', 'WTK I'], ['fs', 'Franz. Suiten'], ['gold', 'Goldberg']])}</div>`) +
     `<div class="opt"><span>Stufe</span>${seg('level', [[1, HB_LEVEL[1].t], [2, HB_LEVEL[2].t], [3, HB_LEVEL[3].t]])}</div>` +
     `<div class="opt"><span>Antworten als</span>${seg('lab', [['stufen', 'Stufen'], ['funk', 'Funktionen']])}</div>` +
     `<div class="small">${HB_LEVEL[c.level].d}</div>`;

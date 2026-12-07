@@ -28,3 +28,9 @@ for (const b of BOOKS) for (const pc of b.pieces) {
   }
 }
 fs.writeFileSync(path.join(out, 'mx', 'QUELLEN.txt'), quellen.join('\n') + '\n');
+// Französische Suiten (Bach-Regal)
+for (const su of require('./french.js')) for (const m of su.movs) {
+  if (!m.file) continue; const p = MUT + m.file; if (!fs.existsSync(p)) { console.log('FEHLT', m.id, m.file); continue; }
+  fs.writeFileSync(path.join(out, 'ly', m.id + '.ly'), `% ${m.id} – ${m.license}\n` + inline(p));
+  console.log('ly ', m.id.padEnd(16), m.license);
+}

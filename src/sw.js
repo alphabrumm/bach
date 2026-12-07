@@ -20,6 +20,12 @@ self.addEventListener('fetch', e => {
       .catch(() => caches.match('index.html')));
     return;
   }
+  // Inhaltsverzeichnis und Bücherliste: ebenfalls zuerst aus dem Netz, sonst passen sie nach einem Update nicht zur neuen Seite
+  if (/\/pieces\/(index|books)\.json$/.test(url.pathname)) {
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(r => { if (r.ok) { const c = r.clone(); caches.open(CACHE).then(x => x.put(req, c)); } return r; })
+      .catch(() => caches.match(req, { ignoreSearch: true })));
+    return;
+  }
   // alles andere: aus dem Speicher, sonst aus dem Netz (und merken)
   e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(r => {
     if (r.ok) { const c = r.clone(); caches.open(CACHE).then(x => x.put(req, c)); }

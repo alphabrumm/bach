@@ -63,6 +63,13 @@ for (const g of GOLD) {
     voicesLabel: g.label || 'Goldberg-Variationen', license: `Mutopia Project (${who}), CC BY-SA 3.0` };
   if (fs.existsSync(f)) addPiece(f, meta, keyName, g.opts); else catalog.push(Object.assign({ available: false }, meta));
 }
+// Französische Suiten BWV 812–817 (tools/french.js); Sätze ohne freie Quelle stehen ausgegraut im Inhalt
+for (const su of require('./french.js')) for (const m of su.movs) {
+  const meta = { book: 'fs', id: m.id, bwv: su.bwv, kind: m.title, num: m.num, suite: su.n, title: m.title, keyName: su.keyName,
+    voicesLabel: `Französische Suite ${su.n}`, license: m.license };
+  const f = path.join(__dirname, 'ly', m.id + '.ly');
+  if (m.file && fs.existsSync(f)) addPiece(f, meta, su.keyName); else catalog.push(Object.assign({ available: false }, meta));
+}
 // Zweites Regal: je Komponist ein Buch (tools/shelf.js); LilyPond aus Mutopia oder vorab umgewandeltes MusicXML (tools/mx/<id>.json)
 const SHELF = require('./shelf.js');
 for (const b of SHELF) b.pieces.forEach((pc, k) => {

@@ -353,7 +353,7 @@ function hbSetup() {
   const c = HB.cfg;
   const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-hbc="${k}:${v}" class="${String(c[k]) === String(v) ? 'act' : ''}">${l}</button>`).join('')}</div>`;
   $('#hbCfg').innerHTML =
-    (PROBE ? '' : `<div class="opt"><span>Stücke</span>${seg('book', [['all', 'alle'], ['inv', 'Inventionen'], ['wtk1', 'WTK I'], ['gold', 'Goldberg']])}</div>`) +
+    (PROBE ? '' : `<div class="opt"><span>Stücke</span>${seg('book', [['all', 'alle'], ['inv', 'Inventionen'], ['wtk1', 'WTK I'], ['fs', 'Franz. Suiten'], ['gold', 'Goldberg']])}</div>`) +
     `<div class="opt"><span>Stufe</span>${seg('level', [[1, HB_LEVEL[1].t], [2, HB_LEVEL[2].t], [3, HB_LEVEL[3].t]])}</div>` +
     `<div class="opt"><span>Antworten als</span>${seg('lab', [['stufen', 'Stufen'], ['funk', 'Funktionen']])}</div>` +
     `<div class="small">${HB_LEVEL[c.level].d}</div>`;
