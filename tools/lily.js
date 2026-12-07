@@ -36,7 +36,7 @@ function stripComments(s) {
 function balanced(s, i, open = '{', close = '}') { // i zeigt auf open; liefert Index nach dem passenden close
   let d = 0;
   for (; i < s.length; i++) {
-    if (s[i] === '"') { i = s.indexOf('"', i + 1); continue; }
+    if (s[i] === '"') { const q = s.indexOf('"', i + 1); if (q < 0) break; i = q; continue; }   // offenes Anführungszeichen: nicht von vorn beginnen
     if (s[i] === open) d++;
     else if (s[i] === close) { d--; if (d === 0) return i + 1; }
   }
@@ -97,12 +97,31 @@ function stripTags(s) {
   }
   return s;
 }
+// \parallelMusic #'(a b c) { Takt a | Takt b | Takt c | … } → a = { … } b = { … } c = { … }
+function expandParallel(s) {
+  for (let guard = 0; guard < 50; guard++) {
+    const m = /\\parallelMusic\s*#'\(([^)]*)\)\s*\{/.exec(s); if (!m) return s;
+    const names = m[1].trim().split(/\s+/), b = m.index + m[0].length - 1, e = balanced(s, b), inner = s.slice(b + 1, e - 1);
+    const chunks = []; let d = 0, last = 0;
+    for (let i = 0; i < inner.length; i++) {
+      const c = inner[i];
+      if (c === '"') { i = inner.indexOf('"', i + 1); if (i < 0) break; continue; }
+      if (c === '{' || (c === '<' && inner[i + 1] === '<')) d++; else if (c === '}' || (c === '>' && inner[i + 1] === '>')) d--;
+      else if (c === '|' && d === 0) { chunks.push(inner.slice(last, i)); last = i + 1; }
+    }
+    if (inner.slice(last).trim()) chunks.push(inner.slice(last));
+    const parts = names.map(() => []); chunks.forEach((c, i) => parts[i % names.length].push(c));
+    s = s.slice(0, m.index) + '\n' + names.map((n, k) => `${n} = { ${parts[k].join(' | ')} }`).join('\n') + '\n' + s.slice(e);
+  }
+  return s;
+}
 function clean(s) {
   s = stripComments(s);
+  s = expandParallel(s);
   if (/\\include\s+"deutsch\.ly"|\\language\s+"deutsch"/.test(s)) s = fromDeutsch(removeBlock(s, /\\header\s*\{/g));
   if (/\\include\s+"english\.ly"|\\language\s+"english"/.test(s)) s = fromEnglish(removeBlock(s, /\\header\s*\{/g));
   if (/\\include\s+"italiano\.ly"|\\language\s+"italiano"/.test(s)) s = fromItaliano(removeBlock(s, /\\header\s*\{/g));
-  s = s.replace(/(\\relative\s+[a-g](?:is|es|s)?[',]*)\s*\\context\s+Staff\s*=\s*"?(\w+)"?\s*(?:\\new\s+Voice)?\s*\{/g, '$1 { \\change Staff = "$2" ');   // Stimme mit fester Notenzeile
+  s = s.replace(/(\\relative\s+[a-g](?:is|es|s)?[',]*)\s*\\context\s+Staff\s*=\s*"?([\w-]+)"?\s*(?:\\new\s+Voice)?\s*\{/g, '$1 { \\change Staff = "$2" ');   // Stimme mit fester Notenzeile
   s = s.replace(/(\d\.*)(?=[rs]\d)/g, '$1 ');            // zusammengeschrieben: mid4r8
   s = s.replace(/(\d\.*)\s*\*\s*(\d+(?:\/\d+)?)/g, '$1*$2');   // Dauer-Faktor mit Leerzeichen: a,8. * 5/6
   s = s.replace(/(?<![\\\w])([a-g](?:isis|eses|is|es|s)?[',]*\d+\.*)(?=[a-g](?:isis|eses|is|es|s)?[',!?]*(?:\d|\s|$))/g, '$1 ');   // zusammengeschrieben: b16a
@@ -113,12 +132,16 @@ function clean(s) {
   s = removeBlock(s, /\\paper\s*\{/g);
   s = removeBlock(s, /\\layout\s*\{/g);
   s = removeBlock(s, /\\midi\s*\{/g);
-  s = removeBlock(s, /\\markup(?:\s*\\override\s*#'\([^)]*\))*\s*\{/g);
+  s = removeMarkup(s);
   s = s.replace(/\\version\s+"[^"]*"/g, ' ');
+  s = s.replace(/\\(?:once\s*\\)?(?:override|revert)\s+[A-Za-z.-]+\s*#'\([^)]*\)\s*(?:=\s*(?:"[^"]*"|##[tf]|#?'?[-\w.]+))?/g, ' ');   // \override X #'(a b c) = "…"
   s = s.replace(/\\(?:once\s*\\)?(?:override|revert)\s+[A-Za-z.-]+(?:\s*#'[\w-]+)*(?:\s*\.\s*[\w-]+)*(?:\s*=(?:\s*-?\d+(?:\.\d+)?(?=\s))?)?/g, ' ');   // Overrides: Eigenschaft weg, Wert fällt mit Scheme
   s = s.replace(/\\set\s+[A-Za-z.-]+\s*=\s*(?:"[^"]*"|\\(?!new\b|context\b)\w+)?/g, ' ');
-  s = s.replace(/\\scaleDurations\s*#'\s*\(\s*(\d+)\s*\.\s*(\d+)\s*\)/g, ' \\times $1/$2 ');   // z. B. 18/16 gegen 3/4 (Var. 26)
+  s = s.replace(/\\scaleDurations\s*#'\s*\(\s*(\d+)\s*\.\s*(\d+)\s*\)/g, ' \\times $1/$2 ');
+  s = s.replace(/\\scaleDurations\s+(\d+)\/(\d+)/g, ' \\times $1/$2 ');   // neuere Schreibweise   // z. B. 18/16 gegen 3/4 (Var. 26)
   s = stripTags(s);
+  s = s.replace(/\\(times|tuplet)\s*(\d+\/\d+)\s*\{/g, '\\$1 $2 { ');   // \times2/3{e8 …}
+  s = s.replace(/\\tuplet\s+(\d+\/\d+)\s+\d+\.*\s*(?=\{)/g, '\\tuplet $1 ');   // \tuplet 3/2 4 { … }
   s = s.replace(/\\tupletSpan\s+\d+\.*/g, ' ').replace(/\\overrideProperty\s+\S+/g, ' ');
   s = s.replace(/\\(?:once\s*)?\\?set\s+[A-Za-z.]*(?:de)?crescendo(?:Spanner|Text)\s*=\s*(?:#?'?\w+|"[^"]*")?/g, ' ');
   for (let k = 0; k < 3; k++) s = s.replace(/\\after\s+\d+\.*\s+[-^_]?(?:\\[<>!]|\\[A-Za-z]+|\S+)/g, ' ');   // \after 16 \<  (Nachschlag-Dynamik)
@@ -128,6 +151,8 @@ function clean(s) {
   s = s.replace(/\\(?:omit|hide|undo)\s+[A-Za-z.]+/g, ' ');
   s = s.replace(/\*(\d+)(?:\/(\d+))?\s*\*\s*(\d+)(?:\/(\d+))?/g, (_, a, b, c, d) => '*' + (+a * +c) + '/' + ((+b || 1) * (+d || 1)));   // s1*9/8 * 8
   s = s.replace(/([a-z',!?>\d.])--(?=[\s\d^_\\(\)~\[\]>-])/g, '$1');   // Tenuto
+  s = s.replace(/([a-z',!?>\d.*\/\)\]])[\^_-]([.>^+!_|])(?![a-z])/g, '$1');   // Artikulationen kurz (c4-. c^> q_^)
+  s = s.replace(/([a-z',!?>\d.*\/\)\]])[\^_]-(?=[\s\d^_\\(\)~\[\]>-])/g, '$1');   // Tenuto über/unter (c^- c_-)
   s = stripScheme(s);
   s = s.replace(/(?<![\w\\\/])(?:[-^_]\s*\d+(?![\d\/]))+/g, ' ');
   s = s.replace(/\b[\w.]*crescendo(?:Spanner|Text)\s*=\s*/g, ' ');   // Fingersätze: c4-2, a^5, -3 (auch abgesetzt)
@@ -137,13 +162,15 @@ function clean(s) {
   s = s.replace(/\\unset\s+[A-Za-z.]+/g, ' ');
   s = s.replace(/\\clef\s+"?([\w^_]+)"?/g, ' \\clef:$1 ');
   s = s.replace(/\\bar\s+"[^"]*"/g, ' ');
-  s = s.replace(/\\mark\s+(?:"[^"]*"|\\default|#\d+)/g, ' ');
-  s = s.replace(/\\tempo\s+(?:"[^"]*"\s*)?(?:\d+\.?\s*=\s*\d+)?/g, ' ');
-  s = s.replace(/\\change\s+Staff\s*=\s*"?(\w+)"?/g, ' \\change:$1 ');
-  s = s.replace(/\\context\s+Voice\s*=\s*"?\w+"?/g, ' ');
+  s = s.replace(/\\mark\s+(?:"[^"]*"|\\default|#\d+|[A-Za-zäöüÄÖÜ]+(?![\w']))/g, ' ');
+  s = s.replace(/\\accidentalStyle\s+(?:#'|")?[\w.-]+"?/g, ' ');
+  s = s.replace(/\\cueClef\s+"?[\w-]+"?/g, ' ').replace(/\\cueClefUnset/g, ' ');
+  s = s.replace(/\\tempo(?![A-Za-z])\s*(?:"[^"]*"\s*|(?![a-g](?:is|es|s)?[',]*\d)[A-Za-zäöüÄÖÜé]+\s+(?=\d+\.?\s*=))?(?:\d+\.?\s*=\s*\d+(?:\s*-\s*\d+)?)?/g, ' ');
+  s = s.replace(/\\change\s+Staff\s*=\s*"?([\w-]+)"?/g, ' \\change:$1 ');
+  s = s.replace(/\\context\s+Voice\s*=\s*"?[\w-]+"?/g, ' ');
   s = s.replace(/\\with\s*\{[^{}]*\}/g, ' ');
-  s = s.replace(/\\new\s+Voice(?:\s*=\s*"?\w+"?)?(?=\s*\{)/g, ' \\nvoice ');
-  s = s.replace(/\\new\s+Voice(?:\s*=\s*"?\w+"?)?/g, ' ');
+  s = s.replace(/\\new\s+Voice(?:\s*=\s*"?[\w-]+"?)?(?=\s*\{)/g, ' \\nvoice ');
+  s = s.replace(/\\new\s+Voice(?:\s*=\s*"?[\w-]+"?)?/g, ' ');
   s = s.replace(/[-^_]"[^"]*"/g, ' ');                 // Text-Anmerkungen
   s = s.replace(/[-^_](?=\\)/g, ' ');                   // Richtung vor Artikulation
   s = s.replace(/[\^_](?=[\[\]()~\s])/g, m => ' ');      // Richtung vor Balken/Bogen/Haltebogen oder allein
@@ -255,6 +282,9 @@ class Parser {
       this.item(st);
       st.scale = old; st.tuplet = oldT; return;
     }
+    if (tk === '\\afterGrace') {   // \afterGrace c2 { d16 e }: Hauptnote, danach Vorschläge ohne eigene Dauer
+      this.item(st); const g = st.grace; st.grace = 'unacc'; this.item(st); st.grace = g; return;
+    }
     if (tk === '\\grace' || tk === '\\appoggiatura' || tk === '\\acciaccatura' || tk === '\\slashedGrace') {
       const g = st.grace; st.grace = tk === '\\appoggiatura' ? 'acc' : 'unacc'; this.item(st); st.grace = g; return;
     }
@@ -303,9 +333,8 @@ class Parser {
     if (tk.startsWith('<') && !tk.startsWith('<<')) return this.chord(tk, st);
     let m = /^([rRs])(\d+)?(\.*)(?:\*(\d+)(?:\/(\d+))?)?$/.exec(tk);
     if (m) {
-      if (m[2]) st.dur = [+m[2], m[3].length];
-      const mult = m[4] ? +m[4] / (m[5] ? +m[5] : 1) : 1;
-      this.addRest(st, m[1] === 's' ? 'space' : 'rest', st.dur[0], st.dur[1], mult, m[1] === 'R');
+      if (m[2]) { st.dur = [+m[2], m[3].length]; st.mult = m[4] ? +m[4] / (m[5] ? +m[5] : 1) : 1; }   // Faktor gilt weiter wie die Dauer
+      this.addRest(st, m[1] === 's' ? 'space' : 'rest', st.dur[0], st.dur[1], st.mult ?? 1, m[1] === 'R');
       return;
     }
     m = /^([a-g])(isis|eses|is|es|s)?([',]*)(=[',]*)?(!?)(\??)(\d+)?(\.*)(?:\*(\d+)(?:\/(\d+))?)?$/.exec(tk);
@@ -353,14 +382,14 @@ class Parser {
     if (this.toks[this.i] === '\\rest') { // Note mit \rest = Pause an fester Position
       this.i++;
       st.prev = this.pitch(m, st).dn; // die Tonhöhe der Pause gilt als Bezug für die nächste relative Note
-      if (m[7]) st.dur = [+m[7], m[8].length];
-      return this.addRest(st, 'rest', st.dur[0], st.dur[1], m[9] ? +m[9] / (m[10] ? +m[10] : 1) : 1);
+      if (m[7]) { st.dur = [+m[7], m[8].length]; st.mult = m[9] ? +m[9] / (m[10] ? +m[10] : 1) : 1; }
+      return this.addRest(st, 'rest', st.dur[0], st.dur[1], st.mult ?? 1);
     }
     const p = this.pitch(m, st);
     st.prev = p.dn;
-    if (m[7]) st.dur = [+m[7], m[8].length];
+    if (m[7]) { st.dur = [+m[7], m[8].length]; st.mult = m[9] ? +m[9] / (m[10] ? +m[10] : 1) : 1; }
     if (st.skip) return;
-    const ticks = st.grace ? 0 : this.durTicks(st.dur[0], st.dur[1]) * st.scale[0] / st.scale[1] * (m[9] ? +m[9] / (m[10] ? +m[10] : 1) : 1);
+    const ticks = st.grace ? 0 : this.durTicks(st.dur[0], st.dur[1]) * st.scale[0] / st.scale[1] * (st.mult ?? 1);
     const e = { type: 'note', voice: st.voice, staff: st.staff, onset: st.t, ticks, dur: st.dur[0], dots: st.dur[1],
       step: p.step, alter: p.alter, oct: p.oct, midi: p.midi, forced: !!m[5], cautionary: !!m[6] };
     if (st.grace) { e.grace = st.grace; this.ev.push(e); return; } // Vorschlag: keine eigene Zeit
@@ -374,9 +403,9 @@ class Parser {
     while (!body.includes('>')) { if (this.i >= this.toks.length) throw new Error('Akkord ohne Ende: <' + body.slice(0, 40)); body += ' ' + this.toks[this.i++]; }
     const k = body.indexOf('>'); durTok = body.slice(k + 1); body = body.slice(0, k);
     const notes = body.split(/\s+/).filter(Boolean).filter(x => !x.startsWith('\\') && !/^[~()\[\]]+$/.test(x)).map(x => x.replace(/[~()\[\]]+$/, ''));
-    const dm = /^(\d+)?(\.*)/.exec(durTok);
-    if (dm[1]) st.dur = [+dm[1], dm[2].length];
-    const ticks = this.durTicks(st.dur[0], st.dur[1]) * st.scale[0] / st.scale[1];
+    const dm = /^(\d+)?(\.*)(?:\*(\d+)(?:\/(\d+))?)?/.exec(durTok);
+    if (dm[1]) { st.dur = [+dm[1], dm[2].length]; st.mult = dm[3] ? +dm[3] / (dm[4] ? +dm[4] : 1) : 1; }
+    const ticks = this.durTicks(st.dur[0], st.dur[1]) * st.scale[0] / st.scale[1] * (st.mult ?? 1);
     let first = null; const chordId = 'c' + (this.ctx.chordId++), list = [];
     let ref = st.prev;
     for (const n of notes) {
@@ -406,7 +435,7 @@ class Parser {
   lastNotes(st) { return st.last || []; }
   simul(st) {
     // << {A} \\ {B} >>  oder  << {A} {B} >> : Zweige parallel, erster Zweig = Hauptstimme
-    const start = st.t, prev0 = st.prev; let maxT = start, branch = 0, firstPrev = null, firstLast = null;
+    const start = st.t, prev0 = st.prev; let maxReal = start, maxT = start, branch = 0, firstPrev = null, firstLast = null;
     const saveVoice = st.voice;
     while (this.i < this.toks.length && this.toks[this.i] !== '>>') {
       if (this.toks[this.i] === '\\\\') { this.i++; continue; }
@@ -416,10 +445,13 @@ class Parser {
       this.item(st); if (branch > 0) st.staff = sv0;
       if (branch === 0 && this.ev.length === before) { maxT = Math.max(maxT, st.t); continue; }   // z. B. \global: keine eigene Stimme
       if (branch === 0) { firstPrev = st.prev; firstLast = st.last; }
+      // reine Unsichtbar-Zweige (Dynamik, Pedal) bestimmen die Länge nur, wenn kein Zweig Noten/Pausen hat
+      const real = this.ev.slice(before).some(e => e.type !== 'space');
+      if (real) maxReal = Math.max(maxReal, st.t);
       maxT = Math.max(maxT, st.t); branch++;
     }
     this.i++;
-    st.voice = saveVoice; st.t = maxT; st.last = firstLast;   // Bezug danach: letzte Note des letzten Zweigs
+    st.voice = saveVoice; st.t = maxReal > start ? maxReal : maxT; st.last = firstLast;   // Bezug danach: letzte Note des letzten Zweigs
   }
 }
 
@@ -429,6 +461,11 @@ function parseLily(src, opts = {}) {
   const vars = {};
   const re = /(?:^|\n)\s*([A-Za-z]+)\s*=\s*/g; let m;
   const scoreIdx = s.search(/\\score\s*\{/);
+  // Mehrfach definierte Variablen (rhUp = { \rhUp … }) werden wie in LilyPond sofort ausgewertet
+  const defCount = {}; for (const d of s.slice(0, scoreIdx < 0 ? s.length : scoreIdx).matchAll(/(?:^|\n)\s*([A-Za-z]+)\s*=/g)) defCount[d[1]] = (defCount[d[1]] || 0) + 1;
+  const setVar = (name, body) => {
+    vars[name] = body.replace(/\\([A-Za-z]+)(?![A-Za-z])/g, (x, n) => defCount[n] > 1 && vars[n] != null ? ' ' + vars[n] + ' ' : x);
+  };
   while ((m = re.exec(s))) {
     if (m.index > scoreIdx && scoreIdx >= 0) break;
     let i = m.index + m[0].length;
@@ -437,28 +474,30 @@ function parseLily(src, opts = {}) {
     if (relPar) { // left = \relative c' << {…} \\ {…} >>
       let d = 0, k = i + relPar[0].length;
       for (; k < s.length; k++) { if (s.startsWith('<<', k)) { d++; k++; } else if (s.startsWith('>>', k)) { d--; k++; if (!d) { k++; break; } } }
-      vars[m[1]] = s.slice(i, k); re.lastIndex = k; continue;
+      setVar(m[1], s.slice(i, k)); re.lastIndex = k; continue;
     }
+    const relRef = /^\\relative\s+[a-g](?:isis|eses|is|es|s)?[',]*\s*\\[A-Za-z]+(?![A-Za-z])/.exec(s.slice(i, i + 80));
+    if (relRef) { setVar(m[1], relRef[0]); re.lastIndex = i + relRef[0].length; continue; }   // rhUp = \relative c' \rhUpRed
     if (s.startsWith('<<', i)) { // Variable aus parallelen Stimmen: soprano = << \sopranoOne \\ \sopranoTwo >>
       let d = 0, k = i;
       for (; k < s.length; k++) { if (s.startsWith('<<', k)) { d++; k++; } else if (s.startsWith('>>', k)) { d--; k++; if (!d) { k++; break; } } }
-      vars[m[1]] = s.slice(i, k); re.lastIndex = k; continue;
+      setVar(m[1], s.slice(i, k)); re.lastIndex = k; continue;
     }
     // Ausdruck: optional \relative X, dann { ... }
     const b = s.indexOf('{', i);
     const back = () => { re.lastIndex = m.index + m[0].trimEnd().length; };   // Zeilenumbruch nicht verschlucken
     if (b < 0) { back(); continue; }
     const between = s.slice(i, b);
-    if (!/^\s*(?:\\nvoice\s*)?(?:\\(?:context|new)\s+(?:Staff|Voice)(?:\s*=\s*"?\w+"?)?\s*)?(\\relative(?:\s+[a-g](?:isis|eses|is|es|s)?[',]*)?\s*|\\transpose[^{]*|\\new\s+(?:Piano|Grand)Staff\s*)?$/.test(between) && !/^\s*$/.test(between)) { back(); continue; }
+    if (!/^\s*(?:\\nvoice\s*)?(?:\\(?:context|new)\s+(?:Staff|Voice)(?:\s*=\s*"?[\w-]+"?)?\s*)?(\\relative(?:\s+[a-g](?:isis|eses|is|es|s)?[',]*)?\s*(?:\\nvoice\s*)?|\\transpose[^{]*|\\new\s+(?:Piano|Grand)Staff\s*)?$/.test(between) && !/^\s*$/.test(between)) { back(); continue; }
     j = balanced(s, b);
-    vars[m[1]] = s.slice(i, j);
+    setVar(m[1], s.slice(i, j));
     re.lastIndex = j;
   }
   // Score: Systeme und ihre Stimmen
   const sb = s.indexOf('{', scoreIdx), se = balanced(s, sb);
   // Variablen, die selbst Notensysteme enthalten (staffPiano = \new PianoStaff {...}), in den Score einsetzen
-  const score = s.slice(sb + 1, se - 1).replace(/\\([A-Za-z]+)/g, (x, n) => vars[n] && /\\(?:new|context)\s+Staff/.test(vars[n]) ? ' ' + vars[n] + ' ' : x);
-  const staffRe = /\\(?:context|new)\s+Staff\s*(?:=\s*"?(\w+)"?)?/g;
+  const score = s.slice(sb + 1, se - 1).replace(/\\([A-Za-z]+)/g, (x, n) => vars[n] && /\\(?:new|context)\s+(?:Staff|PianoStaff|GrandStaff|StaffGroup)(?![A-Za-z])\s*(?:=\s*"?[\w-]+"?\s*)?(?:<<|\{)/.test(vars[n]) ? ' ' + vars[n] + ' ' : x);
+  const staffRe = /\\(?:context|new)\s+Staff(?![A-Za-z])\s*(?:=\s*"?([\w-]+)"?)?/g;
   const staffPos = []; while ((m = staffRe.exec(score))) staffPos.push({ name: m[1] || ('s' + staffPos.length), at: m.index + m[0].length });
   const staffNames = {}; staffPos.forEach((p, k) => staffNames[p.name] = k + 1);
   const ctx = { events: [], clefs: [], repeats: [], barchecks: [], key: null, time: null, partial: 0, tupId: 0, chordId: 0, altKeep: opts.alt };
@@ -471,37 +510,45 @@ function parseLily(src, opts = {}) {
     const ki = /\\key\s+([a-g]\w*)\s+\\(major|minor)/.exec(seg); if (ki && !ctx.key) ctx.key = parseKey(ki[1], ki[2]);
     const ci0 = /\\clef:(\w+)/.exec(seg);
     // Noten direkt im Score (ohne Variable): den Block des Systems selbst als Stimme lesen
-    const structured = /\\(?:repeat|transpose|keepTag:)/.test(seg) && !/\\(?:new|context)\s+Voice/.test(seg);
+    const structured = /\\(?:repeat|transpose)(?![A-Za-z])|\\keepTag:/.test(seg) && !/\\(?:new|context)\s+Voice/.test(seg);
     if (structured || ![...seg.matchAll(/\\([A-Za-z]+)/g)].some(x => vars[x[1]] != null && /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(vars[x[1]]))) {
       let j = 0; while (j < seg.length && /\s/.test(seg[j])) j++;
       if (seg.startsWith('\\with', j)) { const w = seg.indexOf('{', j); j = balanced(seg, w); while (/\s/.test(seg[j])) j++; }
       let body = null;
-      const rel = /^\\relative(?:\s+[a-g](?:isis|eses|is|es|s)?[',]*)?\s*(?=\{)/.exec(seg.slice(j));   // \new Staff \relative c { … }
-      if (rel) body = seg.slice(j, balanced(seg, j + rel[0].length));
+      const rel = /^\\relative(?:\s+[a-g](?:isis|eses|is|es|s)?[',]*)?\s*(?=\{|<<)/.exec(seg.slice(j));   // \new Staff \relative c { … } oder << … >>
+      if (rel && seg.startsWith('<<', j + rel[0].length)) { let d = 0, k = j + rel[0].length; for (; k < seg.length; k++) { if (seg.startsWith('<<', k)) { d++; k++; } else if (seg.startsWith('>>', k)) { d--; k++; if (!d) { k++; break; } } } body = seg.slice(j, k); }
+      else if (rel) body = seg.slice(j, balanced(seg, j + rel[0].length));
       else if (seg[j] === '{') body = seg.slice(j, balanced(seg, j));
       else if (seg.startsWith('<<', j)) { let d = 0, k = j; for (; k < seg.length; k++) { if (seg.startsWith('<<', k)) { d++; k++; } else if (seg.startsWith('>>', k)) { d--; k++; if (!d) { k++; break; } } } body = seg.slice(j, k); }
       if (body && (structured || /[a-g]\d|[a-g][',]/.test(body))) { const vn = 'zzStaff' + String.fromCharCode(65 + k); vars[vn] = body; seg = seg.replace(body, ' \\' + vn + ' '); }
     }
+    // { \teilA \teilB \teilC } in einer Stimme: Teile nacheinander, nicht als eigene Stimmen
+    { let qn = 0; const musVar = (n, d = 0) => vars[n] != null && (/[a-g]\d|[a-g][',]|\br\d|\\relative/.test(vars[n]) ||
+        (d < 4 && [...vars[n].matchAll(/\\([A-Za-z]+)/g)].some(x => x[1] !== n && musVar(x[1], d + 1))));
+      seg = seg.replace(/\{([^{}]*)\}/g, (all, inner) => { const names = [...inner.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(musVar);
+        if (names.length < 2 || /<<|>>|\\\\/.test(inner)) return all; /* nur reine Abfolgen */ const vn = 'zzSeq' + String.fromCharCode(65 + k) + String.fromCharCode(97 + qn++); vars[vn] = '{' + inner + '}'; return ' \\' + vn + ' '; }); }
     let refs = [...seg.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(n => vars[n] != null);
     // zusammengesetzte Variablen (<< \a \\ \b >>) in ihre Stimmen auflösen
     // auch verschachtelt: right = { \clef treble << \sopran \alt >> }
     const isMus = t => /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(t.replace(/\\[A-Za-z]+/g, ' '));
     const flat = (n, depth) => {
       const body = vars[n];
-      if (depth > 4 || isMus(body) || (structured && /^zzStaff/.test(n))) return [n];
+      if (depth > 4 || isMus(body) || (structured && /^zzStaff/.test(n)) || /^zzSeq/.test(n)) return [n];
       const inner = [...body.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(x => vars[x] != null);
       const sub = inner.flatMap(x => flat(x, depth + 1));
       if (!sub.some(x => isMus(vars[x]))) return [n];
       if (!ci0) { const c2 = /\\clef:(\w+)/.exec(body); if (c2) ciVar = c2; }
+      // Abfolge mehrerer paralleler Abschnitte ({ << \a \b >> << \c \d >> }): als eine Stimme lesen, sonst begännen alle Abschnitte bei Takt 1
+      if (/>>[\s\S]*<</.test(body)) { const vn = 'zzSeqP' + String.fromCharCode(97 + (seqP++ % 26)) + String.fromCharCode(97 + Math.floor(seqP / 26)); vars[vn] = body; return [vn]; }
       return sub;
     };
-    let ciVar = null;
+    let ciVar = null, seqP = 0;
     refs = refs.flatMap(n => flat(n, 0));
     const ci = ci0 || ciVar;
     refs.forEach(n => {
       const body = vars[n];
-      const isMusic = /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(body) || (structured && /^zzStaff/.test(n));
-      if (!isMusic) { const save = ctx.events.length; try { parser.parseVoiceVar(n, 'g', k + 1, ctx); } catch (e) { /* Dynamik/Layout-Spur: Fehler egal */ } ctx.events.length = save; return; }
+      const isMusic = /[a-g]\d|[a-g][',]|\br\d|\\relative/.test(body) || (structured && /^zzStaff/.test(n)) || /^zzSeq/.test(n);
+      if (!isMusic) { const save = ctx.events.length, saveB = ctx.barchecks.length; try { parser.parseVoiceVar(n, 'g', k + 1, ctx); } catch (e) { /* Dynamik/Layout-Spur: Fehler egal */ } ctx.events.length = save; ctx.barchecks.length = saveB; return; }
       const vid = String(voices.length + 1);
       if (ci && !voices.some(v => v.staff === k + 1)) ctx.clefs.push({ voice: vid, staff: k + 1, t: -1, clef: ci[1] });
       voices.push({ id: vid, staff: k + 1, name: n });
@@ -521,6 +568,24 @@ function parseLily(src, opts = {}) {
 // ---------- Zu Stück-JSON verarbeiten und prüfen ----------
 const CLEFS = { treble: ['G', 2], violin: ['G', 2], G: ['G', 2], bass: ['F', 4], F: ['F', 4], alto: ['C', 3], tenor: ['C', 4], soprano: ['C', 1], C: ['C', 3] };
 // opts: alt ('first' = erste statt letzte Klammer), from/to (Ausschnitt in Ticks), time (andere Taktart, z. B. Var. 16)
+// \markup mit beliebigen Befehlen davor (\override #'(…) \tiny \italic …), dann { … }, "Text" oder ein Wort
+function removeMarkup(s) {
+  let out = '', i = 0;
+  for (;;) {
+    const k = s.indexOf('\\markup', i); if (k < 0) return out + s.slice(i);
+    out += s.slice(i, k) + ' '; let j = k + 7;
+    for (;;) {
+      while (/\s/.test(s[j] || '')) j++;
+      if (s[j] === '\\' && /[A-Za-z]/.test(s[j + 1] || '') && !s.startsWith('\\markup', j)) { j++; while (/[A-Za-z-]/.test(s[j] || '')) j++; continue; }
+      if (s[j] === '#') { j++; if (s[j] === "'") j++; if (s[j] === '(') { let d = 0; do { if (s[j] === '(') d++; if (s[j] === ')') d--; j++; } while (d > 0 && j < s.length); } else while (j < s.length && !/\s/.test(s[j])) j++; continue; }
+      break;
+    }
+    if (s[j] === '{') { let d = 0; do { if (s[j] === '{') d++; else if (s[j] === '}') d--; else if (s[j] === '"') { j++; while (j < s.length && s[j] !== '"') { if (s[j] === '\\') j++; j++; } } j++; } while (d > 0 && j < s.length); }
+    else if (s[j] === '"') { j++; while (j < s.length && s[j] !== '"') { if (s[j] === '\\') j++; j++; } j++; }
+    else while (j < s.length && !/[\s}]/.test(s[j])) j++;
+    i = j;
+  }
+}
 function buildPiece(src, meta, opts = {}) {
   const { ctx, voices, staffCount } = parseLily(src, opts);
   return finishPiece(ctx, voices, staffCount, meta, opts);
@@ -542,7 +607,10 @@ function finishPiece(ctx, voices, staffCount, meta, opts = {}) {
   ev.forEach(e => e.onset += shift);
   const ends = {};
   ev.forEach(e => { ends[e.voice] = Math.max(ends[e.voice] || 0, e.onset + e.ticks); });
-  const total = Math.max(...Object.values(ends));
+  // reine Unsichtbar-Stimmen (Dynamik-, Pedal-, Layoutspuren) verlängern das Stück nicht
+  const realEv = ev.filter(e => e.type !== 'space');
+  const total = realEv.length ? Math.max(...realEv.map(e => e.onset + e.ticks)) : Math.max(...Object.values(ends));
+  for (let i = ev.length - 1; i >= 0; i--) if (ev[i].type === 'space' && ev[i].onset >= total - 1e-6) ev.splice(i, 1);
   const measures = Math.ceil(total / measure - 1e-6);
   const problems = [];
   // Taktstriche prüfen

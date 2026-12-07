@@ -63,5 +63,24 @@ for (const g of GOLD) {
     voicesLabel: g.label || 'Goldberg-Variationen', license: `Mutopia Project (${who}), CC BY-SA 3.0` };
   if (fs.existsSync(f)) addPiece(f, meta, keyName, g.opts); else catalog.push(Object.assign({ available: false }, meta));
 }
+// Zweites Regal: je Komponist ein Buch (tools/shelf.js); LilyPond aus Mutopia oder vorab umgewandeltes MusicXML (tools/mx/<id>.json)
+const SHELF = require('./shelf.js');
+for (const b of SHELF) b.pieces.forEach((pc, k) => {
+  const meta = { book: b.id, id: pc.id, num: k + 1, title: pc.title, opus: pc.opus, keyName: pc.keyName, composer: b.full };
+  if (pc.src.startsWith('ly:')) {
+    const f = path.join(__dirname, 'ly', pc.id + '.ly'); if (!fs.existsSync(f)) { console.log('fehlt', pc.id); return; }
+    const head = fs.readFileSync(f, 'utf8').split('\n')[0];
+    meta.license = (/– (.*)$/.exec(head) || [])[1] || 'Mutopia Project';
+    addPiece(f, meta, pc.keyName || 'C-Dur');
+  } else {
+    const f = path.join(__dirname, 'mx', pc.id + '.json'); if (!fs.existsSync(f)) { console.log('fehlt (MusicXML erst umwandeln: tools/convert-musicxml.py)', pc.id); return; }
+    const { piece } = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (pc.keyName) piece.key.mode = pc.keyName.endsWith('Moll') ? 'minor' : 'major';
+    meta.license = 'ASAP-Datensatz (Foscarin u. a.), CC BY-NC-SA 4.0';
+    fs.writeFileSync(path.join(out, `${meta.id}.json`), JSON.stringify(piece));
+    catalog.push(Object.assign({ available: true, measures: piece.measures, time: piece.time }, meta));
+  }
+});
+fs.writeFileSync(path.join(out, 'books.json'), JSON.stringify(SHELF.map(b => ({ id: b.id, t: b.t, full: b.full, life: b.life, c: b.c }))));
 fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify(catalog));
 console.log('Stücke:', catalog.filter(c => c.available).length);

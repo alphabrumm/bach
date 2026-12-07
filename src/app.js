@@ -14,6 +14,7 @@ const STORE = {
 const DATA = {
   catalog: () => fetch('pieces/index.json').then(r => r.json()),
   piece: id => fetch('pieces/' + id + '.json').then(r => { if (!r.ok) throw new Error('Stück fehlt'); return r.json(); }),
+  books: () => fetch('pieces/books.json').then(r => r.ok ? r.json() : []).catch(() => []),
   notes: id => fetch('pieces/notes/' + id + '.json').then(r => r.ok ? r.json() : null).catch(() => null),
   sample: (base, file) => fetch(base + file).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
   ir: room => fetch('ir/' + room + '.wav').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null),
@@ -90,6 +91,19 @@ $('#shelf').innerHTML = BOOKS.map((b, i) => `
     <div class="frame"><div class="orn">❦</div><div class="t">${b.cover || b.t}</div><div class="s">${b.s}</div><div class="orn">·</div></div>
     ${b.active ? '<div class="ribbon"></div>' : ''}
   </button>`).join('');
+// Zweites Regal: je Komponist ein Buch (pieces/books.json, erzeugt von tools/build-pieces.js)
+if (DATA.books) DATA.books().then(list => {
+  if (!list || !list.length) return;
+  list.forEach(b => { if (!BOOKS.some(x => x.id === b.id)) BOOKS.push({ id: b.id, t: b.full, cover: b.t, s: b.life, c: b.c, active: true, list: true, sub: b.full + ' · ' + b.life, h: ['Stücke', ''], shelf: 2 }); });
+  const el = $('#shelf2'); if (!el) return;
+  el.innerHTML = BOOKS.map((b, i) => b.shelf === 2 ? `
+  <button class="book linen" style="--c:${b.c}" data-i="${i}">
+    <div class="frame"><div class="orn">❦</div><div class="t">${b.cover}</div><div class="s">${b.s}</div><div class="orn">·</div></div>
+    <div class="ribbon"></div>
+  </button>` : '').join('');
+  $('#shelf2wrap').style.display = '';
+});
+$('#shelf2') && $('#shelf2').addEventListener('click', e => { const b = e.target.closest('.book'); if (b) openBook(BOOKS[+b.dataset.i]); });
 $('#shelf').addEventListener('click', e => {
   const b = e.target.closest('.book'); if (!b) return;
   const book = BOOKS[+b.dataset.i];
@@ -479,13 +493,18 @@ const WTK_KEYS = ['C-Dur', 'c-Moll', 'Cis-Dur', 'cis-Moll', 'D-Dur', 'd-Moll', '
   'Fis-Dur', 'fis-Moll', 'G-Dur', 'g-Moll', 'As-Dur', 'gis-Moll', 'A-Dur', 'a-Moll', 'B-Dur', 'b-Moll', 'H-Dur', 'h-Moll'];
 let curBook = BOOKS[0];
 const tocEntry = (label, key, bwv, id, on) => `<button class="entry ${on ? 'on' : 'off'}" ${on ? `data-open="${id}"` : ''}>
-  <span class="num">${label}</span><span>${key}</span><span class="dots"></span><span class="bwv">BWV ${bwv}</span></button>`;
+  <span class="num">${label}</span><span>${key}</span><span class="dots"></span><span class="bwv">${typeof bwv === 'number' ? 'BWV ' + bwv : esc(bwv || '')}</span></button>`;
 function renderToc() {
   const avail = id => catalog.some(c => c.id === id && c.available);
   const b = curBook;
   $('#bookTitle').textContent = b.t; $('#tocTitle').textContent = b.t; $('#tocSub').textContent = b.sub;
   $('#tocH1').textContent = b.h[0]; $('#tocH2').textContent = b.h[1];
-  if (b.id === 'inv') {
+  $('#tocSin').parentElement.style.display = b.list ? 'none' : '';
+  if (b.list) {   // Komponisten-Buch: eine Liste der Stücke
+    $('#tocInv').innerHTML = catalog.filter(c => c.book === b.id).map(c => tocEntry(esc(c.title), c.keyName === 'Ganztonleiter' ? '' : c.keyName, c.opus, c.id, c.available)).join('') ||
+      '<div class="small">Die Stücke werden geladen …</div>';
+    $('#tocSin').innerHTML = '';
+  } else if (b.id === 'inv') {
     $('#tocInv').innerHTML = KEYS.map((k, i) => tocEntry('Inventio ' + (i + 1), k, 772 + i, 'bwv' + (772 + i), avail('bwv' + (772 + i)))).join('');
     $('#tocSin').innerHTML = KEYS.map((k, i) => tocEntry('Sinfonia ' + (i + 1), k, 787 + i, 'bwv' + (787 + i), avail('bwv' + (787 + i)))).join('');
   } else if (b.id === 'gold') {
@@ -550,8 +569,8 @@ async function openPiece(id) {
   show('scoreView');
   const meta = catalog.find(c => c.id === id) || { id };
   const bk = meta.book && BOOKS.find(b => b.id === meta.book); if (bk && bk !== curBook) { curBook = bk; ['#bookView', '#scoreView'].forEach(v => $(v).style.setProperty('--c', bk.c)); renderToc(); }
-  $('#scoreView .topbar .title').textContent = `${meta.title || ''} · ${meta.keyName || ''}`;
-  $('#pageHead').innerHTML = `<h2>${esc(meta.title || '')}</h2><div class="meta">${[meta.composer ? esc(meta.composer) : '', meta.keyName, meta.bwv ? 'BWV ' + meta.bwv : '', meta.voicesLabel].filter(Boolean).join(' · ')}</div>`;
+  $('#scoreView .topbar .title').textContent = [meta.title, meta.keyName && meta.keyName !== 'Ganztonleiter' && !(meta.title || '').includes(meta.keyName) ? meta.keyName : ''].filter(Boolean).join(' · ');
+  $('#pageHead').innerHTML = `<h2>${esc(meta.title || '')}</h2><div class="meta">${[meta.composer ? esc(meta.composer) : '', meta.keyName === 'Ganztonleiter' || (meta.title || '').includes(meta.keyName) ? '' : meta.keyName, meta.bwv ? 'BWV ' + meta.bwv : meta.opus ? esc(meta.opus) : '', meta.voicesLabel].filter(Boolean).join(' · ')}</div>`;
   $('#score').innerHTML = '<div id="loading">Notenstecher bei der Arbeit …</div>';
   $('#secLayer').innerHTML = ''; $('#cursor').style.display = 'none'; layout = null; rendered = false;
   $('#aboutBtn').style.display = 'none';
