@@ -39,9 +39,11 @@ const VOICE_COLORS = { 1: 'var(--v1)', 2: 'var(--v2)', 3: 'var(--v3)', 4: 'var(-
 const DUR_NAMES = { '1': 'Ganze', '2': 'Halbe', '4': 'Viertel', '8': 'Achtel', '16': 'Sechzehntel', '32': 'Zweiunddreißigstel' };
 
 // ---------- Einstellungen ----------
-const DEFAULTS = { hr: 'zz', col: 'voices', harm: true, ghosts: true, zoom: 1, orn: true, follow: false, explain: true, labels: 'stufen', why: false, tempoPct: 75, room: 'halle', instr: 'grand', mute: [], sampleBase: 'samples/salamander/' };
+const DEFAULTS = { hr: 'zz', col: 'voices', harm: true, ghosts: true, zoom: 1, orn: true, follow: false, explain: true, labels: 'stufen', why: false, tempoPct: 100, room: 'halle', instr: 'grand', mute: [], sampleBase: 'samples/salamander/' };
 let S = Object.assign({}, DEFAULTS);
 try { Object.assign(S, JSON.parse(STORE.get('bach.settings') || '{}')); } catch (e) {}
+// Tempo-Regler reicht jetzt bis 130 %, Grundstellung 100 % (früher 25–100 %, Standard 75 %): einmalig auf 100 % setzen
+if (!S.tempo130) { S.tempoPct = 100; S.tempo130 = true; }
 setHarmRhythm(S.hr);
 // Flügel-Samples liegen inzwischen in der App (offline); die alte Online-Adresse wird umgestellt
 /*<web>*/if (S.sampleBase === 'https://tonejs.github.io/audio/salamander/') S.sampleBase = DEFAULTS.sampleBase;/*</web>*/

@@ -125,7 +125,7 @@ async function snapFromVorlage(v) {
   let V; try { V = parseVorlage(v); } catch (e) { snap.fehler = e.message; return snap; }
   const S0 = JSON.parse(JSON.stringify(DEFAULTS));
   const E = V.einstellungen || {};
-  if (E.tempo != null) S0.tempoPct = Math.max(25, Math.min(100, Math.round(+E.tempo / 5) * 5 || 75));
+  if (E.tempo != null) S0.tempoPct = Math.max(25, Math.min(130, Math.round(+E.tempo / 5) * 5 || 100));
   if (E.bezeichnung) S0.labels = /funk/i.test(E.bezeichnung) ? 'funk' : 'stufen';
   if (E.harmonik != null) S0.harm = !!E.harmonik;
   if (E.farben) S0.col = { stimmen: 'voices', haende: 'hands', 'hände': 'hands', aus: 'none' }[E.farben] || 'voices';
