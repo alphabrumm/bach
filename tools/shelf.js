@@ -69,4 +69,12 @@ module.exports = [
     { id: 'deb-voiles', title: 'Voiles', opus: 'Préludes I Nr. 2 · L. 117', keyName: 'Ganztonleiter', src: 'ly:DebussyC/L117/debussy-L117-prels/debussy-L117-prels-lys/L117-prel-2/L117-prel-2-lys/debussy-L117-prel-2.ly' },
     { id: 'deb-reflets', title: 'Reflets dans l’eau', opus: 'Images I · L. 110', keyName: 'Des-Dur', src: 'xml:Debussy/Images_Book_1/1_Reflets_dans_lEau' },
   ] },
+  // Drittes Regal: Ragtime und früher Jazz (gemeinfrei; von Morton, J. P. Johnson und Waller gibt es keinen freien Notentext)
+  { id: 'joplin', shelf: 3, t: 'Joplin', full: 'Scott Joplin', life: '1868–1917', c: '#6b2f2a', pieces: [
+    { id: 'jop-entertainer', title: 'The Entertainer', opus: 'Ragtime Two-Step, 1902', keyName: 'C-Dur', src: 'ly:JoplinS/entertainer/entertainer.ly' },
+    { id: 'jop-maple', title: 'Maple Leaf Rag', opus: '1899', keyName: 'As-Dur', src: 'ly:JoplinS/maple/maple.ly' },
+    { id: 'jop-elite', title: 'Elite Syncopations', opus: '1902', keyName: 'F-Dur', src: 'ly:JoplinS/EliteSyncopations/EliteSyncopations.ly' },
+    { id: 'jop-solace', title: 'Solace', opus: 'A Mexican Serenade, 1909', keyName: 'C-Dur', src: 'ly:JoplinS/solace/solace-lys/joplin_solace.ly' },
+    { id: 'jop-bethena', title: 'Bethena', opus: 'A Concert Waltz, 1905', keyName: 'G-Dur', src: 'ly:JoplinS/bethena/bethena-lys/joplin_bethena.ly' },
+  ] },
 ];

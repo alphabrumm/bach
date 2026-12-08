@@ -11,11 +11,26 @@ const STORE = {
   del: k => { try { localStorage.removeItem(k); } catch (e) {} },
   keys: () => { try { return Object.keys(localStorage); } catch (e) { return []; } },
 };
+// Eigene Noten (Regal „Meine Noten“): nur auf diesem Gerät, in IndexedDB; Kennungen beginnen mit „my-“
+const PRIV = (() => {
+  let dbp = null;
+  const db = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open('bach-private', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('pieces', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const tx = (mode, fn) => db().then(d => new Promise((res, rej) => { const t = d.transaction('pieces', mode), r = fn(t.objectStore('pieces'));
+    t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }));
+  return {
+    list: () => tx('readonly', st => st.getAll()).then(a => (a || []).map(x => x.meta)).catch(() => []),
+    get: id => tx('readonly', st => st.get(id)).then(x => { if (!x) throw new Error('Stück fehlt'); return x.piece; }),
+    put: (meta, piece) => tx('readwrite', st => st.put({ id: meta.id, meta, piece })),
+    del: id => tx('readwrite', st => st.delete(id)),
+  };
+})();
 const DATA = {
   catalog: () => fetch('pieces/index.json', { cache: 'no-cache' }).then(r => r.json()),
-  piece: id => fetch('pieces/' + id + '.json').then(r => { if (!r.ok) throw new Error('Stück fehlt'); return r.json(); }),
+  piece: id => id.startsWith('my-') ? PRIV.get(id) : fetch('pieces/' + id + '.json').then(r => { if (!r.ok) throw new Error('Stück fehlt'); return r.json(); }),
+  priv: PRIV,
   books: () => fetch('pieces/books.json').then(r => r.ok ? r.json() : []).catch(() => []),
-  notes: id => fetch('pieces/notes/' + id + '.json').then(r => r.ok ? r.json() : null).catch(() => null),
+  notes: id => id.startsWith('my-') ? Promise.resolve(null) : fetch('pieces/notes/' + id + '.json').then(r => r.ok ? r.json() : null).catch(() => null),
   sample: (base, file) => fetch(base + file).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
   ir: room => fetch('ir/' + room + '.wav').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null),
 };
@@ -94,19 +109,82 @@ $('#shelf').innerHTML = BOOKS.map((b, i) => `
     <div class="frame"><div class="orn">❦</div><div class="t">${b.cover || b.t}</div><div class="s">${b.s}</div><div class="orn">·</div></div>
     ${b.active ? '<div class="ribbon"></div>' : ''}
   </button>`).join('');
-// Zweites Regal: je Komponist ein Buch (pieces/books.json, erzeugt von tools/build-pieces.js)
+// Weitere Regale: 2 = Komponisten, 3 = Ragtime und früher Jazz (pieces/books.json, erzeugt von tools/build-pieces.js), 4 = Meine Noten (eigene Dateien)
+function renderShelves() {
+  [2, 3, 4].forEach(n => {
+    const el = $('#shelf' + n); if (!el) return;
+    const list = BOOKS.map((b, i) => [b, i]).filter(([b]) => b.shelf === n);
+    el.innerHTML = list.map(([b, i]) => `
+  <button class="book linen${b.add ? ' addbook' : ''}" style="--c:${b.c}" data-i="${i}">
+    <div class="frame"><div class="orn">${b.add ? '+' : '❦'}</div><div class="t">${b.cover}</div><div class="s">${b.s}</div><div class="orn">·</div></div>
+    ${b.add ? '' : '<div class="ribbon"></div>'}
+  </button>`).join('');
+    $('#shelf' + n + 'wrap').style.display = list.length ? '' : 'none';
+  });
+}
 if (DATA.books) DATA.books().then(list => {
-  if (!list || !list.length) return;
-  list.forEach(b => { if (!BOOKS.some(x => x.id === b.id)) BOOKS.push({ id: b.id, t: b.full, cover: b.t, s: b.life, c: b.c, active: true, list: true, sub: b.full + ' · ' + b.life, h: ['Stücke', ''], shelf: 2 }); });
-  const el = $('#shelf2'); if (!el) return;
-  el.innerHTML = BOOKS.map((b, i) => b.shelf === 2 ? `
-  <button class="book linen" style="--c:${b.c}" data-i="${i}">
-    <div class="frame"><div class="orn">❦</div><div class="t">${b.cover}</div><div class="s">${b.s}</div><div class="orn">·</div></div>
-    <div class="ribbon"></div>
-  </button>` : '').join('');
-  $('#shelf2wrap').style.display = '';
+  (list || []).forEach(b => { if (!BOOKS.some(x => x.id === b.id)) BOOKS.push({ id: b.id, t: b.full, cover: b.t, s: b.life, c: b.c, active: true, list: true, sub: b.full + ' · ' + b.life, h: ['Stücke', ''], shelf: b.shelf || 2 }); });
+  renderShelves();
 });
-$('#shelf2') && $('#shelf2').addEventListener('click', e => { const b = e.target.closest('.book'); if (b) openBook(BOOKS[+b.dataset.i]); });
+['#shelf2', '#shelf3', '#shelf4'].forEach(s => $(s) && $(s).addEventListener('click', e => { const b = e.target.closest('.book'); if (!b) return;
+  const book = BOOKS[+b.dataset.i]; if (book.add) pickFiles(); else openBook(book); }));
+
+// ---------- Meine Noten: eigene MusicXML-Dateien, nur auf diesem Gerät ----------
+const PRIV_COLORS = ['#3d4f3a', '#4b3550', '#5a4026', '#2f4858', '#5c2e3c', '#40463a', '#36405c', '#584a2a'];
+const privSlug = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+async function refreshPrivate() {
+  if (!DATA.priv) return;
+  const metas = await DATA.priv.list();
+  catalog = catalog.filter(c => !c.private).concat(metas);
+  for (let i = BOOKS.length - 1; i >= 0; i--) if (BOOKS[i].shelf === 4) BOOKS.splice(i, 1);
+  const comps = [...new Set(metas.map(m => m.composer))].sort((a, b) => a.localeCompare(b, 'de'));
+  comps.forEach((c, k) => { const last = c.split(/\s+/).pop();
+    BOOKS.push({ id: 'my:' + privSlug(c), t: c, cover: last, s: 'eigene Noten', c: PRIV_COLORS[k % PRIV_COLORS.length], active: true, list: true, priv: true, sub: c + ' · eigene Noten, nur auf diesem Gerät', h: ['Stücke', ''], shelf: 4 }); });
+  BOOKS.push({ id: 'my-add', t: 'Noten laden', cover: 'Noten<br>laden', s: 'MusicXML', c: '#5d5548', active: true, add: true, shelf: 4 });
+  renderShelves();
+  if (curBook && curBook.priv) { const nb = BOOKS.find(b => b.id === curBook.id); if (nb) { curBook = nb; renderToc(); } else show('library'); }
+}
+function pickFiles() { const f = $('#privFile'); if (!f || typeof MX === 'undefined') return toast('Eigene Noten gehen nur in der Web-App'); f.value = ''; f.click(); }
+async function importFiles(files) {
+  let ok = 0, last = null;
+  for (const f of files) {
+    try {
+      const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
+      const xml = await MX.toText(url), res = MX.parse(xml, {}), P = res.piece;
+      if (!P.events.some(e => e.y === 'n')) throw new Error('In der Datei wurden keine Töne gefunden.');
+      if (res.modeGiven === false) {   // Dur oder Moll? Die Datei sagt es nicht – die Analyse des Anfangs entscheidet
+        const cur = piece;
+        try { const M0 = buildModel(P), H0 = analyzeHarmony(M0, null), k0 = H0.keys[0], pk = pieceKey(P);
+          if (k0 && k0.minor && (k0.tonic + 3) % 12 === pk.tonic) P.key = Object.assign({}, P.key, { mode: 'minor' }); } catch (e) {}
+        if (cur) setupPiece(cur);
+      }
+      const title = (res.title || '').trim() || f.name.replace(/\.(musicxml|mxl|xml)$/i, ''), composer = (res.composer || '').trim() || 'Unbekannt';
+      const id = 'my-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const meta = { id, book: 'my:' + privSlug(composer), private: true, available: true, title, composer, keyName: keyName(pieceKey(P)), measures: P.measures, time: P.time,
+        opus: 'eigene Datei', license: 'eigene Datei – nur auf diesem Gerät gespeichert' };
+      P.title = title;
+      await DATA.priv.put(meta, P); ok++; last = meta;
+    } catch (e) { console.warn(e); toast(`„${f.name}“ konnte nicht gelesen werden: ${e.message || e}`); }
+  }
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  await refreshPrivate();
+  if (ok) { toast(ok === 1 ? `„${last.title}“ steht jetzt im Regal „Meine Noten“` : `${ok} Stücke stehen jetzt im Regal „Meine Noten“`);
+    const bk = BOOKS.find(b => b.id === last.book); if (bk) openBook(bk); }
+}
+if ($('#privFile')) $('#privFile').addEventListener('change', e => { if (e.target.files && e.target.files.length) importFiles([...e.target.files]); });
+async function renamePrivate(name) {   // alle Stücke des offenen eigenen Buchs einem anderen Komponisten zuordnen
+  name = (name || '').trim(); if (!name || !curBook || !curBook.priv) return;
+  const ids = catalog.filter(c => c.book === curBook.id).map(c => c.id);
+  for (const id of ids) { const m = Object.assign({}, catalog.find(c => c.id === id), { composer: name, book: 'my:' + privSlug(name) }); await DATA.priv.put(m, await DATA.priv.get(id)); }
+  curBook = { id: 'my:' + privSlug(name), priv: true }; await refreshPrivate();
+  const nb = BOOKS.find(b => b.id === curBook.id); if (nb) openBook(nb);
+}
+async function deletePrivate(btn) {   // erster Tipp: „Löschen?“, zweiter Tipp: löschen (die Datei selbst bleibt unberührt)
+  const id = btn.dataset.del, m = catalog.find(c => c.id === id); if (!m) return;
+  if (!btn.classList.contains('arm')) { $$('.privdel.arm').forEach(x => { x.classList.remove('arm'); x.textContent = '×'; });
+    btn.classList.add('arm'); btn.textContent = 'Löschen?'; setTimeout(() => { if (btn.isConnected) { btn.classList.remove('arm'); btn.textContent = '×'; } }, 4000); return; }
+  await DATA.priv.del(id); await refreshPrivate(); toast(`„${m.title}“ gelöscht`);
+}
 $('#shelf').addEventListener('click', e => {
   const b = e.target.closest('.book'); if (!b) return;
   const book = BOOKS[+b.dataset.i];
@@ -503,7 +581,13 @@ function renderToc() {
   $('#bookTitle').textContent = b.t; $('#tocTitle').textContent = b.t; $('#tocSub').textContent = b.sub;
   $('#tocH1').textContent = b.h[0]; $('#tocH2').textContent = b.h[1];
   $('#tocSin').parentElement.style.display = b.list ? 'none' : '';
-  if (b.list) {   // Komponisten-Buch: eine Liste der Stücke
+  if (b.priv) {   // eigenes Buch: Stücke mit Löschen-Knopf, darunter „weitere Noten laden“
+    $('#tocInv').innerHTML = catalog.filter(c => c.book === b.id).map(c => `<div class="privrow">${tocEntry(esc(c.title), c.keyName, c.time ? c.time.num + '/' + c.time.den : '', c.id, true)}<button class="privdel" data-del="${c.id}" title="Stück löschen">×</button></div>`).join('') +
+      '<button class="privadd">+ Weitere Noten laden</button> <button class="privadd privren">Komponist ändern</button>' +
+      `<div class="privrenbox" style="display:none"><input id="privComp" value="${esc(b.t)}" autocomplete="off"> <button class="privadd privrenok">Übernehmen</button></div>` +
+      '<div class="small privhint">Nur auf diesem Gerät gespeichert, nicht online. Auf dem iPad bleiben die Noten am sichersten erhalten, wenn die App über „Zum Home-Bildschirm“ installiert ist.</div>';
+    $('#tocSin').innerHTML = '';
+  } else if (b.list) {   // Komponisten-Buch: eine Liste der Stücke
     $('#tocInv').innerHTML = catalog.filter(c => c.book === b.id).map(c => tocEntry(esc(c.title), c.keyName === 'Ganztonleiter' ? '' : c.keyName, c.opus, c.id, c.available)).join('') ||
       `<div class="small">${catalogLoaded ? 'Die Stücke dieses Buchs sind noch nicht angekommen. Bitte die Seite einmal neu laden.' : 'Die Stücke werden geladen …'}</div>`;
     $('#tocSin').innerHTML = '';
@@ -533,8 +617,12 @@ function openBook(book) {
   renderToc(); show('bookView');
 }
 renderToc();
-DATA.catalog().then(c => { catalog = c; catalogLoaded = true; renderToc(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
+DATA.catalog().then(c => { catalog = c.concat(catalog.filter(x => x.private)); catalogLoaded = true; renderToc(); return refreshPrivate(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
 $('#bookView').addEventListener('click', e => {
+  const del = e.target.closest('.privdel'); if (del) return deletePrivate(del);
+  if (e.target.closest('.privren')) { $('.privrenbox').style.display = ''; $('#privComp').focus(); $('#privComp').select(); return; }
+  if (e.target.closest('.privrenok')) return renamePrivate($('#privComp').value);
+  if (e.target.closest('.privadd')) return pickFiles();
   const en = e.target.closest('.entry'); if (!en) return;
   if (en.dataset.open) openPiece(en.dataset.open);
   else toast('Dieses Stück ist noch nicht im Buch');

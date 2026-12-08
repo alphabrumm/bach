@@ -176,6 +176,15 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .entry .dots{flex:1;border-bottom:1px dotted rgba(107,88,67,.5);transform:translateY(-4px)}
 .entry .bwv{font-size:15px;color:var(--ink2);font-style:italic}
 .entry.off{color:#a3937c}
+.book.addbook{filter:saturate(.5);opacity:.85}
+.book.addbook .orn:first-child{font-size:34px;line-height:1}
+.deskhint{font-size:.7em;font-style:italic;opacity:.75;text-transform:none;letter-spacing:0;font-variant:normal}
+.privrow{display:flex;align-items:center;gap:6px}.privrow .entry{flex:1;min-width:0}
+.privdel{border:0;background:none;color:#a3937c;font:inherit;font-size:20px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+.privdel.arm{color:#fff;background:#8e1f1f;border-radius:4px;font-size:14px}
+.privadd{margin-top:16px;border:1px dashed rgba(107,88,67,.6);background:none;color:var(--ink2);font:inherit;font-size:16px;padding:8px 14px;border-radius:6px;cursor:pointer}
+.privhint{margin-top:10px;max-width:420px}
+.privrenbox{margin-top:10px}.privrenbox input{font:inherit;font-size:16px;padding:6px 8px;border:1px solid rgba(107,88,67,.5);border-radius:4px;background:#fffaf0;width:220px}
 .tocsuite{font-style:italic;color:var(--ink2);margin:14px 0 2px;font-size:16px}
 .tocsuite:first-child{margin-top:2px}
 .entry.on{font-weight:600}
@@ -418,6 +427,8 @@ input{-webkit-user-select:text;user-select:text}
     <div class="shelf" id="shelf"></div>
     <div class="board"></div>
     <div id="shelf2wrap" style="display:none"><div class="deskhead">Weitere Komponisten</div><div class="shelf" id="shelf2"></div><div class="board"></div></div>
+    <div id="shelf3wrap" style="display:none"><div class="deskhead">Ragtime und früher Jazz</div><div class="shelf" id="shelf3"></div><div class="board"></div></div>
+    <div id="shelf4wrap" style="display:none"><div class="deskhead">Meine Noten <span class="deskhint">· eigene MusicXML-Dateien, nur auf diesem Gerät</span></div><div class="shelf" id="shelf4"></div><div class="board"></div></div>
     <div class="deskhead">Studierplätze</div>
     <div class="desks" id="desks"></div>
     <div style="height:40px"></div>
@@ -547,6 +558,7 @@ input{-webkit-user-select:text;user-select:text}
 
 <div class="card sheet" id="secPanel"><div class="lbl">Übe-Abschnitte</div><div id="secList"></div>
   <div class="btns" style="margin-top:10px"><button class="backupBtn dirtyable">Sichern …</button></div></div>
+<input type="file" id="privFile" multiple style="display:none">
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 
 <div class="card sheet" id="aboutPanel"><button class="x" id="aboutX">×</button><div id="aboutBody"></div></div>
@@ -572,6 +584,9 @@ input{-webkit-user-select:text;user-select:text}
 </div>
 <div id="toast"></div>
 
+<script>
+/*IMPORT*/
+</script>
 <script>
 /*ANALYSIS*/
 </script>

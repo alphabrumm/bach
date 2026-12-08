@@ -88,6 +88,6 @@ for (const b of SHELF) b.pieces.forEach((pc, k) => {
     catalog.push(Object.assign({ available: true, measures: piece.measures, time: piece.time }, meta));
   }
 });
-fs.writeFileSync(path.join(out, 'books.json'), JSON.stringify(SHELF.map(b => ({ id: b.id, t: b.t, full: b.full, life: b.life, c: b.c }))));
+fs.writeFileSync(path.join(out, 'books.json'), JSON.stringify(SHELF.map(b => ({ id: b.id, t: b.t, full: b.full, life: b.life, c: b.c, shelf: b.shelf || 2 }))));
 fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify(catalog));
 console.log('Stücke:', catalog.filter(c => c.available).length);

@@ -191,6 +191,15 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .entry .dots{flex:1;border-bottom:1px dotted rgba(107,88,67,.5);transform:translateY(-4px)}
 .entry .bwv{font-size:15px;color:var(--ink2);font-style:italic}
 .entry.off{color:#a3937c}
+.book.addbook{filter:saturate(.5);opacity:.85}
+.book.addbook .orn:first-child{font-size:34px;line-height:1}
+.deskhint{font-size:.7em;font-style:italic;opacity:.75;text-transform:none;letter-spacing:0;font-variant:normal}
+.privrow{display:flex;align-items:center;gap:6px}.privrow .entry{flex:1;min-width:0}
+.privdel{border:0;background:none;color:#a3937c;font:inherit;font-size:20px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+.privdel.arm{color:#fff;background:#8e1f1f;border-radius:4px;font-size:14px}
+.privadd{margin-top:16px;border:1px dashed rgba(107,88,67,.6);background:none;color:var(--ink2);font:inherit;font-size:16px;padding:8px 14px;border-radius:6px;cursor:pointer}
+.privhint{margin-top:10px;max-width:420px}
+.privrenbox{margin-top:10px}.privrenbox input{font:inherit;font-size:16px;padding:6px 8px;border:1px solid rgba(107,88,67,.5);border-radius:4px;background:#fffaf0;width:220px}
 .tocsuite{font-style:italic;color:var(--ink2);margin:14px 0 2px;font-size:16px}
 .tocsuite:first-child{margin-top:2px}
 .entry.on{font-weight:600}
@@ -476,6 +485,8 @@ body.ro .imReset{display:none}
     <div class="shelf" id="shelf"></div>
     <div class="board"></div>
     <div id="shelf2wrap" style="display:none"><div class="deskhead">Weitere Komponisten</div><div class="shelf" id="shelf2"></div><div class="board"></div></div>
+    <div id="shelf3wrap" style="display:none"><div class="deskhead">Ragtime und früher Jazz</div><div class="shelf" id="shelf3"></div><div class="board"></div></div>
+    <div id="shelf4wrap" style="display:none"><div class="deskhead">Meine Noten <span class="deskhint">· eigene MusicXML-Dateien, nur auf diesem Gerät</span></div><div class="shelf" id="shelf4"></div><div class="board"></div></div>
     <div class="deskhead">Studierplätze</div>
     <div class="desks" id="desks"></div>
     <div style="height:40px"></div>
@@ -605,6 +616,7 @@ body.ro .imReset{display:none}
 
 <div class="card sheet" id="secPanel"><div class="lbl">Übe-Abschnitte</div><div id="secList"></div>
   <div class="btns" style="margin-top:10px"><button class="backupBtn dirtyable">Sichern …</button></div></div>
+<input type="file" id="privFile" multiple style="display:none">
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 
 <div class="card sheet" id="aboutPanel"><button class="x" id="aboutX">×</button><div id="aboutBody"></div></div>
@@ -1800,7 +1812,7 @@ class Parser {
       }
       return;
     }
-    if (tk === '\\skip') { const m = /^(\d+)(\.*)$/.exec(this.toks[this.i++]); this.addRest(st, 'space', +m[1], m[2].length, 1); return; }
+    if (tk === '\\skip') { const m = /^(\d+)(\.*)(?:\*(\d+)(?:\/(\d+))?)?$/.exec(this.toks[this.i++]); if (!m) return; this.addRest(st, 'space', +m[1], m[2].length, m[3] ? +m[3] / (+m[4] || 1) : 1); return; }
     if (tk.startsWith('\\')) {
       const name = tk.slice(1);
       if (ORN[name]) { const l = this.lastNotes(st); if (l.length) l[0].orn = ORN[name]; return; }
@@ -1977,7 +1989,10 @@ function parseLily(src, opts = {}) {
   // Score: Systeme und ihre Stimmen
   const sb = s.indexOf('{', scoreIdx), se = balanced(s, sb);
   // Variablen, die selbst Notensysteme enthalten (staffPiano = \new PianoStaff {...}), in den Score einsetzen
-  const score = s.slice(sb + 1, se - 1).replace(/\\([A-Za-z]+)/g, (x, n) => vars[n] && /\\(?:new|context)\s+(?:Staff|PianoStaff|GrandStaff|StaffGroup)(?![A-Za-z])\s*(?:=\s*"?[\w-]+"?\s*)?(?:<<|\{)/.test(vars[n]) ? ' ' + vars[n] + ' ' : x);
+  // (auch verschachtelt: scoreAll = { \new PianoStaff << \scoreRH \scoreLH >> }, scoreRH = { \new Staff … })
+  const staffVar = n => vars[n] && /\\(?:new|context)\s+(?:Staff|PianoStaff|GrandStaff|StaffGroup)(?![A-Za-z])\s*(?:=\s*"?[\w-]+"?\s*)?(?:<<|\{)/.test(vars[n]);
+  let score = s.slice(sb + 1, se - 1);
+  for (let pass = 0; pass < 4; pass++) { const nx = score.replace(/\\([A-Za-z]+)/g, (x, n) => staffVar(n) ? ' ' + vars[n] + ' ' : x); if (nx === score) break; score = nx; }
   const staffRe = /\\(?:context|new)\s+Staff(?![A-Za-z])\s*(?:=\s*"?([\w-]+)"?)?/g;
   const staffPos = []; while ((m = staffRe.exec(score))) staffPos.push({ name: m[1] || ('s' + staffPos.length), at: m.index + m[0].length });
   const staffNames = {}; staffPos.forEach((p, k) => staffNames[p.name] = k + 1);
@@ -2004,9 +2019,10 @@ function parseLily(src, opts = {}) {
       if (body && (structured || /[a-g]\d|[a-g][',]/.test(body))) { const vn = 'zzStaff' + String.fromCharCode(65 + k); vars[vn] = body; seg = seg.replace(body, ' \\' + vn + ' '); }
     }
     // { \teilA \teilB \teilC } in einer Stimme: Teile nacheinander, nicht als eigene Stimmen
+    seg = seg.replace(/\{\s*\}/g, ' ');   // leere Blöcke (z. B. myMark = {}) stören die Erkennung reiner Abfolgen
     { let qn = 0; const musVar = (n, d = 0) => vars[n] != null && (/[a-g]\d|[a-g][',]|\br\d|\\relative/.test(vars[n]) ||
         (d < 4 && [...vars[n].matchAll(/\\([A-Za-z]+)/g)].some(x => x[1] !== n && musVar(x[1], d + 1))));
-      seg = seg.replace(/\{([^{}]*)\}/g, (all, inner) => { const names = [...inner.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(musVar);
+      seg = seg.replace(/\{([^{}]*)\}/g, (all, inner) => { const names = [...inner.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(n => musVar(n));
         if (names.length < 2 || /<<|>>|\\\\/.test(inner)) return all; /* nur reine Abfolgen */ const vn = 'zzSeq' + String.fromCharCode(65 + k) + String.fromCharCode(97 + qn++); vars[vn] = '{' + inner + '}'; return ' \\' + vn + ' '; }); }
     let refs = [...seg.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(n => vars[n] != null);
     // zusammengesetzte Variablen (<< \a \\ \b >>) in ihre Stimmen auflösen
@@ -3128,19 +3144,82 @@ $('#shelf').innerHTML = BOOKS.map((b, i) => `
     <div class="frame"><div class="orn">❦</div><div class="t">${b.cover || b.t}</div><div class="s">${b.s}</div><div class="orn">·</div></div>
     ${b.active ? '<div class="ribbon"></div>' : ''}
   </button>`).join('');
-// Zweites Regal: je Komponist ein Buch (pieces/books.json, erzeugt von tools/build-pieces.js)
+// Weitere Regale: 2 = Komponisten, 3 = Ragtime und früher Jazz (pieces/books.json, erzeugt von tools/build-pieces.js), 4 = Meine Noten (eigene Dateien)
+function renderShelves() {
+  [2, 3, 4].forEach(n => {
+    const el = $('#shelf' + n); if (!el) return;
+    const list = BOOKS.map((b, i) => [b, i]).filter(([b]) => b.shelf === n);
+    el.innerHTML = list.map(([b, i]) => `
+  <button class="book linen${b.add ? ' addbook' : ''}" style="--c:${b.c}" data-i="${i}">
+    <div class="frame"><div class="orn">${b.add ? '+' : '❦'}</div><div class="t">${b.cover}</div><div class="s">${b.s}</div><div class="orn">·</div></div>
+    ${b.add ? '' : '<div class="ribbon"></div>'}
+  </button>`).join('');
+    $('#shelf' + n + 'wrap').style.display = list.length ? '' : 'none';
+  });
+}
 if (DATA.books) DATA.books().then(list => {
-  if (!list || !list.length) return;
-  list.forEach(b => { if (!BOOKS.some(x => x.id === b.id)) BOOKS.push({ id: b.id, t: b.full, cover: b.t, s: b.life, c: b.c, active: true, list: true, sub: b.full + ' · ' + b.life, h: ['Stücke', ''], shelf: 2 }); });
-  const el = $('#shelf2'); if (!el) return;
-  el.innerHTML = BOOKS.map((b, i) => b.shelf === 2 ? `
-  <button class="book linen" style="--c:${b.c}" data-i="${i}">
-    <div class="frame"><div class="orn">❦</div><div class="t">${b.cover}</div><div class="s">${b.s}</div><div class="orn">·</div></div>
-    <div class="ribbon"></div>
-  </button>` : '').join('');
-  $('#shelf2wrap').style.display = '';
+  (list || []).forEach(b => { if (!BOOKS.some(x => x.id === b.id)) BOOKS.push({ id: b.id, t: b.full, cover: b.t, s: b.life, c: b.c, active: true, list: true, sub: b.full + ' · ' + b.life, h: ['Stücke', ''], shelf: b.shelf || 2 }); });
+  renderShelves();
 });
-$('#shelf2') && $('#shelf2').addEventListener('click', e => { const b = e.target.closest('.book'); if (b) openBook(BOOKS[+b.dataset.i]); });
+['#shelf2', '#shelf3', '#shelf4'].forEach(s => $(s) && $(s).addEventListener('click', e => { const b = e.target.closest('.book'); if (!b) return;
+  const book = BOOKS[+b.dataset.i]; if (book.add) pickFiles(); else openBook(book); }));
+
+// ---------- Meine Noten: eigene MusicXML-Dateien, nur auf diesem Gerät ----------
+const PRIV_COLORS = ['#3d4f3a', '#4b3550', '#5a4026', '#2f4858', '#5c2e3c', '#40463a', '#36405c', '#584a2a'];
+const privSlug = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+async function refreshPrivate() {
+  if (!DATA.priv) return;
+  const metas = await DATA.priv.list();
+  catalog = catalog.filter(c => !c.private).concat(metas);
+  for (let i = BOOKS.length - 1; i >= 0; i--) if (BOOKS[i].shelf === 4) BOOKS.splice(i, 1);
+  const comps = [...new Set(metas.map(m => m.composer))].sort((a, b) => a.localeCompare(b, 'de'));
+  comps.forEach((c, k) => { const last = c.split(/\s+/).pop();
+    BOOKS.push({ id: 'my:' + privSlug(c), t: c, cover: last, s: 'eigene Noten', c: PRIV_COLORS[k % PRIV_COLORS.length], active: true, list: true, priv: true, sub: c + ' · eigene Noten, nur auf diesem Gerät', h: ['Stücke', ''], shelf: 4 }); });
+  BOOKS.push({ id: 'my-add', t: 'Noten laden', cover: 'Noten<br>laden', s: 'MusicXML', c: '#5d5548', active: true, add: true, shelf: 4 });
+  renderShelves();
+  if (curBook && curBook.priv) { const nb = BOOKS.find(b => b.id === curBook.id); if (nb) { curBook = nb; renderToc(); } else show('library'); }
+}
+function pickFiles() { const f = $('#privFile'); if (!f || typeof MX === 'undefined') return toast('Eigene Noten gehen nur in der Web-App'); f.value = ''; f.click(); }
+async function importFiles(files) {
+  let ok = 0, last = null;
+  for (const f of files) {
+    try {
+      const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
+      const xml = await MX.toText(url), res = MX.parse(xml, {}), P = res.piece;
+      if (!P.events.some(e => e.y === 'n')) throw new Error('In der Datei wurden keine Töne gefunden.');
+      if (res.modeGiven === false) {   // Dur oder Moll? Die Datei sagt es nicht – die Analyse des Anfangs entscheidet
+        const cur = piece;
+        try { const M0 = buildModel(P), H0 = analyzeHarmony(M0, null), k0 = H0.keys[0], pk = pieceKey(P);
+          if (k0 && k0.minor && (k0.tonic + 3) % 12 === pk.tonic) P.key = Object.assign({}, P.key, { mode: 'minor' }); } catch (e) {}
+        if (cur) setupPiece(cur);
+      }
+      const title = (res.title || '').trim() || f.name.replace(/\.(musicxml|mxl|xml)$/i, ''), composer = (res.composer || '').trim() || 'Unbekannt';
+      const id = 'my-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const meta = { id, book: 'my:' + privSlug(composer), private: true, available: true, title, composer, keyName: keyName(pieceKey(P)), measures: P.measures, time: P.time,
+        opus: 'eigene Datei', license: 'eigene Datei – nur auf diesem Gerät gespeichert' };
+      P.title = title;
+      await DATA.priv.put(meta, P); ok++; last = meta;
+    } catch (e) { console.warn(e); toast(`„${f.name}“ konnte nicht gelesen werden: ${e.message || e}`); }
+  }
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  await refreshPrivate();
+  if (ok) { toast(ok === 1 ? `„${last.title}“ steht jetzt im Regal „Meine Noten“` : `${ok} Stücke stehen jetzt im Regal „Meine Noten“`);
+    const bk = BOOKS.find(b => b.id === last.book); if (bk) openBook(bk); }
+}
+if ($('#privFile')) $('#privFile').addEventListener('change', e => { if (e.target.files && e.target.files.length) importFiles([...e.target.files]); });
+async function renamePrivate(name) {   // alle Stücke des offenen eigenen Buchs einem anderen Komponisten zuordnen
+  name = (name || '').trim(); if (!name || !curBook || !curBook.priv) return;
+  const ids = catalog.filter(c => c.book === curBook.id).map(c => c.id);
+  for (const id of ids) { const m = Object.assign({}, catalog.find(c => c.id === id), { composer: name, book: 'my:' + privSlug(name) }); await DATA.priv.put(m, await DATA.priv.get(id)); }
+  curBook = { id: 'my:' + privSlug(name), priv: true }; await refreshPrivate();
+  const nb = BOOKS.find(b => b.id === curBook.id); if (nb) openBook(nb);
+}
+async function deletePrivate(btn) {   // erster Tipp: „Löschen?“, zweiter Tipp: löschen (die Datei selbst bleibt unberührt)
+  const id = btn.dataset.del, m = catalog.find(c => c.id === id); if (!m) return;
+  if (!btn.classList.contains('arm')) { $$('.privdel.arm').forEach(x => { x.classList.remove('arm'); x.textContent = '×'; });
+    btn.classList.add('arm'); btn.textContent = 'Löschen?'; setTimeout(() => { if (btn.isConnected) { btn.classList.remove('arm'); btn.textContent = '×'; } }, 4000); return; }
+  await DATA.priv.del(id); await refreshPrivate(); toast(`„${m.title}“ gelöscht`);
+}
 $('#shelf').addEventListener('click', e => {
   const b = e.target.closest('.book'); if (!b) return;
   const book = BOOKS[+b.dataset.i];
@@ -3537,7 +3616,13 @@ function renderToc() {
   $('#bookTitle').textContent = b.t; $('#tocTitle').textContent = b.t; $('#tocSub').textContent = b.sub;
   $('#tocH1').textContent = b.h[0]; $('#tocH2').textContent = b.h[1];
   $('#tocSin').parentElement.style.display = b.list ? 'none' : '';
-  if (b.list) {   // Komponisten-Buch: eine Liste der Stücke
+  if (b.priv) {   // eigenes Buch: Stücke mit Löschen-Knopf, darunter „weitere Noten laden“
+    $('#tocInv').innerHTML = catalog.filter(c => c.book === b.id).map(c => `<div class="privrow">${tocEntry(esc(c.title), c.keyName, c.time ? c.time.num + '/' + c.time.den : '', c.id, true)}<button class="privdel" data-del="${c.id}" title="Stück löschen">×</button></div>`).join('') +
+      '<button class="privadd">+ Weitere Noten laden</button> <button class="privadd privren">Komponist ändern</button>' +
+      `<div class="privrenbox" style="display:none"><input id="privComp" value="${esc(b.t)}" autocomplete="off"> <button class="privadd privrenok">Übernehmen</button></div>` +
+      '<div class="small privhint">Nur auf diesem Gerät gespeichert, nicht online. Auf dem iPad bleiben die Noten am sichersten erhalten, wenn die App über „Zum Home-Bildschirm“ installiert ist.</div>';
+    $('#tocSin').innerHTML = '';
+  } else if (b.list) {   // Komponisten-Buch: eine Liste der Stücke
     $('#tocInv').innerHTML = catalog.filter(c => c.book === b.id).map(c => tocEntry(esc(c.title), c.keyName === 'Ganztonleiter' ? '' : c.keyName, c.opus, c.id, c.available)).join('') ||
       `<div class="small">${catalogLoaded ? 'Die Stücke dieses Buchs sind noch nicht angekommen. Bitte die Seite einmal neu laden.' : 'Die Stücke werden geladen …'}</div>`;
     $('#tocSin').innerHTML = '';
@@ -3567,8 +3652,12 @@ function openBook(book) {
   renderToc(); show('bookView');
 }
 renderToc();
-DATA.catalog().then(c => { catalog = c; catalogLoaded = true; renderToc(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
+DATA.catalog().then(c => { catalog = c.concat(catalog.filter(x => x.private)); catalogLoaded = true; renderToc(); return refreshPrivate(); }).catch(() => toast('Inhaltsverzeichnis nicht erreichbar'));
 $('#bookView').addEventListener('click', e => {
+  const del = e.target.closest('.privdel'); if (del) return deletePrivate(del);
+  if (e.target.closest('.privren')) { $('.privrenbox').style.display = ''; $('#privComp').focus(); $('#privComp').select(); return; }
+  if (e.target.closest('.privrenok')) return renamePrivate($('#privComp').value);
+  if (e.target.closest('.privadd')) return pickFiles();
   const en = e.target.closest('.entry'); if (!en) return;
   if (en.dataset.open) openPiece(en.dataset.open);
   else toast('Dieses Stück ist noch nicht im Buch');

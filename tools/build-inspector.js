@@ -68,6 +68,7 @@ const scripts =
   '<script>\nwindow.IM_DATA = ' + JSON.stringify(data) + ';\n</script>\n' +
   '<script>\n(function () {\n' + safeScript(R('tools/lily.js')) + '\n})();\n' + safeScript(R('src/musicxml.js')) + '\n</script>\n' +
   '<script>\n' + safeScript(analysis) + '\n</script>\n<script>\n' + safeScript(app) + '\n</script>';
+html = html.replace('<script>\n/*IMPORT*/\n</script>\n', '');
 html = html.replace(/<script>\n\/\*ANALYSIS\*\/\n<\/script>\n<script>\n\/\*APP\*\/\n<\/script>/, () => scripts);
 if (html.includes('/*APP*/')) throw new Error('Platzhalter nicht ersetzt');
 fs.mkdirSync(path.join(root, 'inspector'), { recursive: true });

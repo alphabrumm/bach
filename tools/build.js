@@ -3,6 +3,8 @@ const fs = require('fs'), path = require('path');
 const R = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const analysis = R('src/analysis.js').replace(/if \(typeof module[\s\S]*$/, '');
 let html = R('src/template.html');
+// MusicXML-Leser für „Meine Noten“ (lily.js liefert finishPiece, gekapselt wie in Inspector Music)
+html = html.replace('/*IMPORT*/', () => '(function () {\n' + R('tools/lily.js') + '\n})();\n' + R('src/musicxml.js'));
 html = html.replace('/*ANALYSIS*/', () => analysis).replace('/*APP*/', () => R('src/app.js').replace(/\}\)\(\);\s*$/, () => R('src/study.js') + '\n})();\n'));
 fs.writeFileSync(path.join(__dirname, '..', 'index.html'), html);
 console.log('index.html', (html.length / 1024).toFixed(0), 'KB');

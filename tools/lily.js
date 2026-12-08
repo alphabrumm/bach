@@ -339,7 +339,7 @@ class Parser {
       }
       return;
     }
-    if (tk === '\\skip') { const m = /^(\d+)(\.*)$/.exec(this.toks[this.i++]); this.addRest(st, 'space', +m[1], m[2].length, 1); return; }
+    if (tk === '\\skip') { const m = /^(\d+)(\.*)(?:\*(\d+)(?:\/(\d+))?)?$/.exec(this.toks[this.i++]); if (!m) return; this.addRest(st, 'space', +m[1], m[2].length, m[3] ? +m[3] / (+m[4] || 1) : 1); return; }
     if (tk.startsWith('\\')) {
       const name = tk.slice(1);
       if (ORN[name]) { const l = this.lastNotes(st); if (l.length) l[0].orn = ORN[name]; return; }
@@ -516,7 +516,10 @@ function parseLily(src, opts = {}) {
   // Score: Systeme und ihre Stimmen
   const sb = s.indexOf('{', scoreIdx), se = balanced(s, sb);
   // Variablen, die selbst Notensysteme enthalten (staffPiano = \new PianoStaff {...}), in den Score einsetzen
-  const score = s.slice(sb + 1, se - 1).replace(/\\([A-Za-z]+)/g, (x, n) => vars[n] && /\\(?:new|context)\s+(?:Staff|PianoStaff|GrandStaff|StaffGroup)(?![A-Za-z])\s*(?:=\s*"?[\w-]+"?\s*)?(?:<<|\{)/.test(vars[n]) ? ' ' + vars[n] + ' ' : x);
+  // (auch verschachtelt: scoreAll = { \new PianoStaff << \scoreRH \scoreLH >> }, scoreRH = { \new Staff … })
+  const staffVar = n => vars[n] && /\\(?:new|context)\s+(?:Staff|PianoStaff|GrandStaff|StaffGroup)(?![A-Za-z])\s*(?:=\s*"?[\w-]+"?\s*)?(?:<<|\{)/.test(vars[n]);
+  let score = s.slice(sb + 1, se - 1);
+  for (let pass = 0; pass < 4; pass++) { const nx = score.replace(/\\([A-Za-z]+)/g, (x, n) => staffVar(n) ? ' ' + vars[n] + ' ' : x); if (nx === score) break; score = nx; }
   const staffRe = /\\(?:context|new)\s+Staff(?![A-Za-z])\s*(?:=\s*"?([\w-]+)"?)?/g;
   const staffPos = []; while ((m = staffRe.exec(score))) staffPos.push({ name: m[1] || ('s' + staffPos.length), at: m.index + m[0].length });
   const staffNames = {}; staffPos.forEach((p, k) => staffNames[p.name] = k + 1);
@@ -543,9 +546,10 @@ function parseLily(src, opts = {}) {
       if (body && (structured || /[a-g]\d|[a-g][',]/.test(body))) { const vn = 'zzStaff' + String.fromCharCode(65 + k); vars[vn] = body; seg = seg.replace(body, ' \\' + vn + ' '); }
     }
     // { \teilA \teilB \teilC } in einer Stimme: Teile nacheinander, nicht als eigene Stimmen
+    seg = seg.replace(/\{\s*\}/g, ' ');   // leere Blöcke (z. B. myMark = {}) stören die Erkennung reiner Abfolgen
     { let qn = 0; const musVar = (n, d = 0) => vars[n] != null && (/[a-g]\d|[a-g][',]|\br\d|\\relative/.test(vars[n]) ||
         (d < 4 && [...vars[n].matchAll(/\\([A-Za-z]+)/g)].some(x => x[1] !== n && musVar(x[1], d + 1))));
-      seg = seg.replace(/\{([^{}]*)\}/g, (all, inner) => { const names = [...inner.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(musVar);
+      seg = seg.replace(/\{([^{}]*)\}/g, (all, inner) => { const names = [...inner.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(n => musVar(n));
         if (names.length < 2 || /<<|>>|\\\\/.test(inner)) return all; /* nur reine Abfolgen */ const vn = 'zzSeq' + String.fromCharCode(65 + k) + String.fromCharCode(97 + qn++); vars[vn] = '{' + inner + '}'; return ' \\' + vn + ' '; }); }
     let refs = [...seg.matchAll(/\\([A-Za-z]+)/g)].map(x => x[1]).filter(n => vars[n] != null);
     // zusammengesetzte Variablen (<< \a \\ \b >>) in ihre Stimmen auflösen
